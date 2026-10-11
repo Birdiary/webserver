@@ -1,5 +1,25 @@
 # Birdiary API
 
+## Unknown stations
+
+Requests referencing an unknown station return `404`. Movement endpoints
+(including image uploads, individual movements and validation) and
+environment/feed endpoints return `Station not found` before processing the
+payload, saving files, accessing measurement collections or enqueueing jobs.
+`GET`, `PUT` and `DELETE /api/station/<station_id>` already return `404` with
+`not found` for unknown stations.
+
+This does not affect `POST /api/station`, which creates a new station and returns
+its generated ID and key. Upload clients must use that ID unchanged; a `404`
+requires correcting their configuration, not retrying with the same invalid ID.
+Existing data stored under invalid station IDs is not migrated by these checks.
+
+The isolated route regression tests run without databases or ML dependencies:
+
+```bash
+python -m unittest discover -s api/tests -p test_station_existence.py -v
+```
+
 ## Movement endpoints
 
 ### `GET /api/movement/<station_id>`

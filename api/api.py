@@ -2169,6 +2169,9 @@ def add_station():
 
 @app.route('/api/station/<station_id>', methods=['GET', 'PUT', 'DELETE'])
 def station(station_id: str):
+    station = stations.find_one({"station_id": station_id}, {'_id': False})
+    if station is None:
+        return "not found", 404
     if request.method=="GET":
         movement_limit_raw = request.args.get('movements')
         movement_offset_raw = request.args.get('movementsOffset')
@@ -2187,9 +2190,6 @@ def station(station_id: str):
         except Exception:
             movement_offset = 0
         apikey= request.args.get("apikey")
-        station = stations.find_one({"station_id":station_id}, {'_id' : False} )
-        if station is None:
-            return "not found", 404
         station_statistics_doc = db["statistics"].find_one(
             {"station_id": station_id},
             {'_id': False, 'specialBirds': True, 'createdAt': True}
@@ -2254,9 +2254,6 @@ def station(station_id: str):
     if request.method=="PUT":
         apikey= request.args.get("apikey")
         body = request.get_json()
-        station = stations.find_one({"station_id":station_id}, {'_id' : False} )
-        if station is None:
-            return "not found", 404
         station_key = ensure_station_key(station)
         user = get_authenticated_user()
         if API_KEY != apikey and station_key != apikey and not is_station_owner(station, user) and not is_admin_user(user):
@@ -2276,9 +2273,6 @@ def station(station_id: str):
         return jsonify(result.modified_count), 200
     if request.method=="DELETE":
         apikey= request.args.get("apikey")
-        station = stations.find_one({"station_id":station_id}, {'_id' : False} )
-        if station is None:
-            return "not found", 404
         station_key = ensure_station_key(station)
         user = get_authenticated_user()
         if API_KEY != apikey and station_key != apikey and not is_station_owner(station, user) and not is_admin_user(user):
@@ -2352,6 +2346,8 @@ def updateStations():
 
 @app.route('/api/environment/<station_id>', methods=['POST'])
 def add_environment(station_id: str):
+    if stations.find_one({"station_id": station_id}, {'_id': False}) is None:
+        return "Station not found", 404
     content_type = request.headers.get('Content-Type')
 
     body = request.get_json()
@@ -2365,6 +2361,8 @@ def add_environment(station_id: str):
 
 @app.route('/api/environment/<station_id>', methods=['GET'])
 def get_environment(station_id: str):
+    if stations.find_one({"station_id": station_id}, {'_id': False}) is None:
+        return "Station not found", 404
     months = request.args.get('months', default="all")
     environment= db["environments_"+station_id].find({}, {'_id' : False}).sort("month",-1)
     environment = list(environment)
@@ -2386,6 +2384,9 @@ def get_environment(station_id: str):
 
 @app.route('/api/movement/<station_id>', methods=['POST'])
 def add_movement(station_id: str):
+    station = stations.find_one({"station_id": station_id}, {'_id': False})
+    if station is None:
+        return "Station not found", 404
     content_type = request.headers.get('Content-Type')
     print(content_type, flush=True)
     ##TODO: Count Birds in image and Crop images to bird onyl 
@@ -2426,7 +2427,6 @@ def add_movement(station_id: str):
     db["movements_"+station_id].insert_one(movementsClass)
     frames = body.get('frames')
     job = q_priority.enqueue(videoAnalysis, filename, mov_id, station_id, movementsClass, frames)
-    station = stations.find_one({"station_id":station_id}, {'_id' : False} )
     if station["type"] in ["test", "exhibit"]:
         try:
             deleteMinutes = station["advancedSettings"]["deleteMinutes"]
@@ -2443,6 +2443,9 @@ def add_movement(station_id: str):
 
 @app.route('/api/movement/image/<station_id>', methods=['POST'])
 def add_movement_image(station_id: str):
+    station = stations.find_one({"station_id": station_id}, {'_id': False})
+    if station is None:
+        return "Station not found", 404
     content_type = request.headers.get('Content-Type')
     print(content_type, flush=True)
     ##TODO: Count Birds in image and Crop images to bird onyl 
@@ -2485,7 +2488,6 @@ def add_movement_image(station_id: str):
     
     db["movements_"+station_id].insert_one(movementsClass)
     job = q_priority.enqueue(videoAnalysisImage, filenames, mov_id, station_id, movementsClass)
-    station = stations.find_one({"station_id":station_id}, {'_id' : False} )
     if station["type"] in ["test", "exhibit"]:
         try: 
             deleteMinutes = station["advancedSettings"]["deleteMinutes"]
@@ -2499,9 +2501,11 @@ def add_movement_image(station_id: str):
     return jsonify(id = mov_id), 200
 @app.route('/api/movement/<station_id>/<movement_id>', methods=['GET', 'DELETE'])
 def handle_movement(station_id: str, movement_id: str):
+    station = stations.find_one({"station_id": station_id}, {'_id': False})
+    if station is None:
+        return "Station not found", 404
     if request.method=="DELETE":
         apikey= request.args.get("apikey")
-        station = stations.find_one({"station_id": station_id}, {'_id' : False})
         station_key = ensure_station_key(station) if station else None
         user = get_authenticated_user()
         if API_KEY != apikey and (not station or station_key != apikey) and not is_station_owner(station, user) and not is_admin_user(user):
@@ -2524,11 +2528,16 @@ def handle_movement(station_id: str, movement_id: str):
         return jsonify(str(station_id)), 200
 
     movement = db["movements_" + station_id].find({"mov_id": movement_id}, {'_id' : False})
-    movement = list(movement)[0]
+    movements = list(movement)
+    if not movements:
+        return "not found", 404
+    movement = movements[0]
     return jsonify(movement)
 
 @app.route('/api/movement/<station_id>', methods=['GET'])
 def search_Movements(station_id: str):
+    if stations.find_one({"station_id": station_id}, {'_id': False}) is None:
+        return "Station not found", 404
     species = request.args.get('species')
     date = request.args.get('date')
     numberOfMovements = request.args.get('movements')
@@ -2744,6 +2753,8 @@ def getMovement():
 
 @app.route('/api/validate/<station_id>/<movement_id>', methods=['PUT'])
 def addValidation(station_id: str, movement_id: str):
+    if stations.find_one({"station_id": station_id}, {'_id': False}) is None:
+        return "Station not found", 404
     body = request.get_json()
     validation= body["validation"]
     movement = db["movements_"+station_id].find({"mov_id": movement_id}, {'_id' : False})
@@ -3166,6 +3177,8 @@ def get_imageStatus(id):
 
 @app.route('/api/feed/<station_id>', methods=['POST'])
 def add_feed(station_id: str):
+    if stations.find_one({"station_id": station_id}, {'_id': False}) is None:
+        return "Station not found", 404
     content_type = request.headers.get('Content-Type')
 
     body = request.get_json()
@@ -3179,6 +3192,8 @@ def add_feed(station_id: str):
 
 @app.route('/api/feed/<station_id>', methods=['GET'])
 def get_feed(station_id: str):
+    if stations.find_one({"station_id": station_id}, {'_id': False}) is None:
+        return "Station not found", 404
     feed= db["feed_"+station_id].find({}, {'_id' : False}).sort("month",-1)
     feed = list(feed)
     print(feed, flush=True)
