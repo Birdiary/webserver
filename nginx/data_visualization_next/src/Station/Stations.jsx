@@ -3,7 +3,7 @@ import { useParams } from 'react-router-dom';
 import requests from "../helpers/requests";
 import ReactPlayer from 'react-player'
 import ApexChart from "./visualization/Chart"
-import { Grid, Tab, Box, Button, Skeleton, TextField, Autocomplete, Snackbar, Alert, Tabs, ButtonGroup, Typography } from "@mui/material";
+import { Grid, Tab, Box, Button, Skeleton, TextField, Autocomplete, Snackbar, Alert, Tabs, ButtonGroup, Typography, Tooltip, Chip } from "@mui/material";
 import Dialog from '@mui/material/Dialog';
 import DialogActions from '@mui/material/DialogActions';
 import DialogContent from '@mui/material/DialogContent';
@@ -16,6 +16,8 @@ import BasicTable from "./visualization/Table";
 import AmountTable from "./visualization/Table2";
 import IconButton from '@mui/material/IconButton';
 import InfoOutlinedIcon from '@mui/icons-material/InfoOutlined';
+import KeyboardDoubleArrowRightIcon from '@mui/icons-material/KeyboardDoubleArrowRight';
+import KeyboardDoubleArrowLeftIcon from '@mui/icons-material/KeyboardDoubleArrowLeft';
 import language from "../languages/languages";
 import TimelineChart from "./visualization/Charts2";
 import options from "../helpers/labels";
@@ -77,12 +79,14 @@ function StationView(props) {
     returned: 0,
     total: 0,
     hasMore: false,
+    hasPrevious: false,
     loading: false,
     loadedAll: true,
   });
   const [movementSource, setMovementSource] = useState('station');
   const [movementDeletion, setMovementDeletion] = useState({ loading: false, movementId: null });
   const [deleteFeedback, setDeleteFeedback] = useState({ open: false, message: '', severity: 'success' });
+  const [movementReport, setMovementReport] = useState({ loading: false, movementId: null });
   const stationCopy = language[props.language]?.stations || language.en.stations;
   const canDeleteMovements = Boolean(user && data && (user.isAdmin || (data.ownerId && user.id === data.ownerId)));
   const getWeightDisplay = (weightValue) => {
@@ -154,7 +158,7 @@ function StationView(props) {
     }
     try {
       setMovementDeletion({ loading: true, movementId });
-      await requests.deleteMovement(id, movementId, token, true);
+      await requests.deleteMovement(id, movementId, token);
       showDeleteFeedback(
         stationCopy.deleteMovementSuccess || language.en.stations.deleteMovementSuccess,
         'success'
@@ -171,6 +175,34 @@ function StationView(props) {
     }
   };
 
+  const handleReportMovement = async (movementId) => {
+    const confirmText = stationCopy.reportMovementConfirm || language.en.stations.reportMovementConfirm;
+    const confirmed = window.confirm(confirmText);
+    if (!confirmed) {
+      return;
+    }
+    try {
+      setMovementReport({ loading: true, movementId });
+      const res = await requests.reportMovement(id, movementId, token);
+      const alreadyFlagged = res?.data?.status && res.data.status !== 'pending_review';
+      showDeleteFeedback(
+        alreadyFlagged
+          ? (stationCopy.reportMovementAlreadyFlagged || language.en.stations.reportMovementAlreadyFlagged)
+          : (stationCopy.reportMovementSuccess || language.en.stations.reportMovementSuccess),
+        'success'
+      );
+      getStation();
+    } catch (error) {
+      const apiMessage = error?.response?.data?.message || error?.response?.data;
+      showDeleteFeedback(
+        apiMessage || stationCopy.reportMovementError || language.en.stations.reportMovementError,
+        'error'
+      );
+    } finally {
+      setMovementReport({ loading: false, movementId: null });
+    }
+  };
+
 
   useEffect(() => {
     getStation();
@@ -183,56 +215,38 @@ function StationView(props) {
   }, [counter]);
 
 
-  const getStation = ({ limit = MOVEMENT_PAGE_SIZE, offset = 0, append = false, refreshEnvironment = true } = {}) => {
+  const getStation = ({ limit = MOVEMENT_PAGE_SIZE, offset = 0, refreshEnvironment = true, selectTab = 0 } = {}) => {
     setMovementSource('station');
     setMovementMeta((prev) => ({ ...prev, loading: true }));
     requests.getStation(id, { movements: limit, movementsOffset: offset })
       .then((res) => {
         const fetchedMovements = res.data?.measurements?.movements || [];
-        setData((prev) => {
-          if (!append || !prev || !prev.measurements) {
-            return res.data;
-          }
-          const existingMovements = prev.measurements.movements || [];
-          const existingIds = new Set(existingMovements.map((movement) => movement.mov_id));
-          const mergedMovements = [...existingMovements];
-          fetchedMovements.forEach((movement) => {
-            if (!existingIds.has(movement.mov_id)) {
-              mergedMovements.push(movement);
-            }
-          });
-          return {
-            ...res.data,
-            measurements: {
-              ...res.data.measurements,
-              movements: mergedMovements,
-            },
-          };
-        });
+        setData(res.data);
+        setValue(selectTab === 'last' ? Math.max(0, fetchedMovements.length - 1) : selectTab);
         if (refreshEnvironment) {
           getEnvironment(selectedButton);
         }
         const meta = res.data?.movementsMeta;
         if (meta) {
+          const metaOffset = meta.offset ?? offset;
           setMovementMeta({
             limit: meta.limit ?? limit,
-            offset: meta.offset ?? offset,
+            offset: metaOffset,
             returned: meta.returned ?? fetchedMovements.length,
             total: meta.total ?? fetchedMovements.length,
             hasMore: Boolean(meta.hasMore),
+            hasPrevious: metaOffset > 0,
             loading: false,
             loadedAll: !meta.hasMore,
           });
         } else {
-          const totalCount = append
-            ? (res.data?.measurements?.movements?.length || 0)
-            : fetchedMovements.length;
           setMovementMeta({
             limit,
-            offset: append ? Math.max(0, totalCount - fetchedMovements.length) : 0,
+            offset,
             returned: fetchedMovements.length,
-            total: totalCount,
+            total: fetchedMovements.length,
             hasMore: false,
+            hasPrevious: offset > 0,
             loading: false,
             loadedAll: true,
           });
@@ -250,16 +264,28 @@ function StationView(props) {
       });
   }
 
-  const handleLoadMoreMovements = () => {
+  const handleLoadNextMovementsPage = () => {
     if (movementMeta.loading || movementSource !== 'station' || !movementMeta.hasMore) {
       return;
     }
-    const currentCount = data?.measurements?.movements?.length || 0;
     getStation({
-      limit: MOVEMENT_PAGE_SIZE,
-      offset: currentCount,
-      append: true,
+      limit: movementMeta.limit || MOVEMENT_PAGE_SIZE,
+      offset: movementMeta.offset + (movementMeta.limit || MOVEMENT_PAGE_SIZE),
       refreshEnvironment: false,
+      selectTab: 0,
+    });
+  }
+
+  const handleLoadPreviousMovementsPage = () => {
+    if (movementMeta.loading || movementSource !== 'station' || !movementMeta.hasPrevious) {
+      return;
+    }
+    const limit = movementMeta.limit || MOVEMENT_PAGE_SIZE;
+    getStation({
+      limit,
+      offset: Math.max(0, movementMeta.offset - limit),
+      refreshEnvironment: false,
+      selectTab: 'last',
     });
   }
 
@@ -437,6 +463,7 @@ function StationView(props) {
           returned: res.data.length,
           total: res.data.length,
           hasMore: false,
+          hasPrevious: false,
           loading: false,
           loadedAll: true,
         });
@@ -497,6 +524,12 @@ function StationView(props) {
 
     <Button variant="contained" onClick={() => { getStation() }} sx={{ display: { xs: 'none', md: 'block' } }} style={{ margin: "15px", position: "absolute", right: "25px", zIndex: "10000" }}>Refresh</Button>
     <h1 style={{ textAlign: "center" }}>Station: {data ? data.name : id}</h1>
+    {data && data.description ? (
+      <div style={{ maxWidth: "700px", margin: "0 auto 20px", textAlign: "center" }}>
+        <h3>{stationCopy.descriptionTitle || language.en.stations.descriptionTitle}</h3>
+        <p style={{ whiteSpace: "pre-wrap" }}>{data.description}</p>
+      </div>
+    ) : null}
     <Grid container spacing={2} style={{ marginLeft: "20px" }}>
       <Grid size={{ lg: 3 }}>
         <Autocomplete
@@ -538,29 +571,92 @@ function StationView(props) {
         {data.measurements.movements && data.measurements.movements.length > 0 ?
           <div>
             <TabContext value={value}>
-              <Box sx={{ bgcolor: 'background.paper' }} style={{ maxWidth: "94vw", marginLeft: "3vw" }}>
+              <Box sx={{ bgcolor: 'background.paper', display: 'flex', alignItems: 'center' }} style={{ maxWidth: "94vw", marginLeft: "3vw" }}>
 
-                <TabList
-                  value={value}
-                  onChange={handleChange}
-                  variant="scrollable"
-                  scrollButtons="auto"
-                  aria-label="scrollable auto tabs example"
-                >
-                  {data.measurements.movements.map((movement, i) =>
-                    <Tab key={i} value={i} label={displayTimestamp(movement.start_date)}></Tab>
-                  )}
-                </TabList>
+                {movementSource === 'station' && movementMeta.hasPrevious ? (
+                  <Tooltip title={language[props.language]["stations"]["loadPreviousMovementsTooltip"] || language.en.stations.loadPreviousMovementsTooltip}>
+                    <span>
+                      <IconButton
+                        onClick={handleLoadPreviousMovementsPage}
+                        disabled={movementMeta.loading}
+                        aria-label={language[props.language]["stations"]["loadPreviousMovements"] || language.en.stations.loadPreviousMovements}
+                        sx={{ flexShrink: 0 }}
+                      >
+                        <KeyboardDoubleArrowLeftIcon />
+                      </IconButton>
+                    </span>
+                  </Tooltip>
+                ) : null}
+                <Box sx={{ flexGrow: 1, minWidth: 0 }}>
+                  <TabList
+                    value={value}
+                    onChange={handleChange}
+                    variant="scrollable"
+                    scrollButtons="auto"
+                    aria-label="scrollable auto tabs example"
+                  >
+                    {data.measurements.movements.map((movement, i) =>
+                      <Tab key={i} value={i} label={displayTimestamp(movement.start_date)}></Tab>
+                    )}
+                  </TabList>
+                </Box>
+                {movementSource === 'station' && movementMeta.hasMore ? (
+                  <Tooltip title={language[props.language]["stations"]["loadMoreMovementsTooltip"] || language.en.stations.loadMoreMovementsTooltip}>
+                    <span>
+                      <IconButton
+                        onClick={handleLoadNextMovementsPage}
+                        disabled={movementMeta.loading}
+                        aria-label={language[props.language]["stations"]["loadMoreMovements"]}
+                        sx={{ flexShrink: 0 }}
+                      >
+                        <KeyboardDoubleArrowRightIcon />
+                      </IconButton>
+                    </span>
+                  </Tooltip>
+                ) : null}
               </Box>
+              {movementSource === 'station' && data.measurements.movements.length > 0 ? (
+                <Typography variant="caption" color="textSecondary" sx={{ display: 'block', textAlign: 'center', mt: 0.5 }}>
+                  {(language[props.language]["stations"]["movementsOverviewCount"] || language.en.stations.movementsOverviewCount)
+                    .replace('{start}', movementMeta.offset + 1)
+                    .replace('{end}', movementMeta.offset + (movementMeta.returned ?? data.measurements.movements.length))
+                    .replace('{total}', movementMeta.total ?? data.measurements.movements.length)}
+                  {' — '}
+                  {(language[props.language]["stations"]["movementsOverviewRange"] || language.en.stations.movementsOverviewRange)
+                    .replace('{from}', displayTimestamp(data.measurements.movements[data.measurements.movements.length - 1].start_date))
+                    .replace('{to}', displayTimestamp(data.measurements.movements[0].start_date))}
+                </Typography>
+              ) : null}
               {data.measurements.movements.map((movement, i) =>
                 <TabPanel key={i} value={i}>
                   <SwipeDetector
-                onSwipeLeft={() => setValue(Math.min(data.measurements.movements.length - 1, value+1))}
-                onSwipeRight={() => setValue(Math.max(0, value-1))}
+                onSwipeLeft={() => {
+                  if (value < data.measurements.movements.length - 1) {
+                    setValue(value + 1);
+                  } else {
+                    handleLoadNextMovementsPage();
+                  }
+                }}
+                onSwipeRight={() => {
+                  if (value > 0) {
+                    setValue(value - 1);
+                  } else {
+                    handleLoadPreviousMovementsPage();
+                  }
+                }}
             >
                   <Grid container spacing={4}>
                     <Grid size={{ lg: 8 }}>
+                      {movement.moderation && movement.moderation.status === 'pending_review' ? (
+                        <Chip
+                          label={stationCopy.moderationPendingBadge || language.en.stations.moderationPendingBadge}
+                          color="warning"
+                          size="small"
+                          sx={{ mb: 1 }}
+                        />
+                      ) : null}
                       {movement.video == "pending" ? < div><p>{language[props.language]["stations"]["wait1"]}<br />  </p> <Button variant="contained" onClick={() => { getStation() }} style={{ margin: "15px" }}>Refresh</Button></div>
+                        : !movement.video ? <p>{stationCopy.videoDeleted || language.en.stations.videoDeleted}</p>
                         :
                         <ReactPlayer playing={true} playsInline src={movement.video} loop={true} controls={true} style={{ width: '100%', height: 'min(95vw, 80vh)', aspectRatio: 1 }} />}
                     </Grid>
@@ -594,6 +690,17 @@ function StationView(props) {
                             : (stationCopy.deleteMovement || language.en.stations.deleteMovement)}
                         </Button>
                       ) : null}
+                      <Button
+                        variant="outlined"
+                        color="warning"
+                        onClick={() => handleReportMovement(movement.mov_id)}
+                        disabled={movementReport.loading && movementReport.movementId === movement.mov_id}
+                        sx={{ mt: 1, mr: 1 }}
+                      >
+                        {(movementReport.loading && movementReport.movementId === movement.mov_id)
+                          ? (stationCopy.reportMovementPending || language.en.stations.reportMovementPending)
+                          : (stationCopy.reportMovement || language.en.stations.reportMovement)}
+                      </Button>
                       {data.type == "exhibit" && movement.station_id != id ? <div> <h4>{language[props.language]["stations"]["exhibitInfo"]} </h4> <span> {language[props.language]["stations"]["exhibitInfo2"]} <a href={'/view/station/' +movement.station_id} >{movement.station_name}</a>  {language[props.language]["stations"]["exhibitInfo3"] } </span> </div> :""
                        }
                     </Grid>
@@ -601,11 +708,26 @@ function StationView(props) {
                   </SwipeDetector>
                 </TabPanel>)}
             </TabContext>
-            {movementSource === 'station' && movementMeta.hasMore ? (
-              <Box sx={{ display: 'flex', justifyContent: 'center', mt: 2 }}>
-                <Button variant="outlined" onClick={handleLoadMoreMovements} disabled={movementMeta.loading}>
-                  {movementMeta.loading ? language[props.language]["stations"]["loadingMovements"] : language[props.language]["stations"]["loadMoreMovements"]}
-                </Button>
+            {movementSource === 'station' && (movementMeta.hasPrevious || movementMeta.hasMore) ? (
+              <Box sx={{ display: 'flex', justifyContent: 'center', gap: 1, mt: 2 }}>
+                {movementMeta.hasPrevious ? (
+                  <Tooltip title={language[props.language]["stations"]["loadPreviousMovementsTooltip"] || language.en.stations.loadPreviousMovementsTooltip}>
+                    <span>
+                      <Button variant="outlined" onClick={handleLoadPreviousMovementsPage} disabled={movementMeta.loading}>
+                        {movementMeta.loading ? language[props.language]["stations"]["loadingMovements"] : language[props.language]["stations"]["loadPreviousMovements"] || language.en.stations.loadPreviousMovements}
+                      </Button>
+                    </span>
+                  </Tooltip>
+                ) : null}
+                {movementMeta.hasMore ? (
+                  <Tooltip title={language[props.language]["stations"]["loadMoreMovementsTooltip"] || language.en.stations.loadMoreMovementsTooltip}>
+                    <span>
+                      <Button variant="outlined" onClick={handleLoadNextMovementsPage} disabled={movementMeta.loading}>
+                        {movementMeta.loading ? language[props.language]["stations"]["loadingMovements"] : language[props.language]["stations"]["loadMoreMovements"]}
+                      </Button>
+                    </span>
+                  </Tooltip>
+                ) : null}
               </Box>
             ) : movementSource === 'station' && !movementMeta.hasMore && data && data.measurements && data.measurements.movements && data.measurements.movements.length > 0 ? (
               <Box sx={{ display: 'flex', justifyContent: 'center', mt: 2 }}>

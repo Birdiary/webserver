@@ -103,6 +103,37 @@ def send_email_verification_email(receiver_email, verify_link, token, pw, userna
         server.login(sender_email, password)
         server.sendmail(sender_email, receiver_email, text)
 
+def send_moderation_alert_email(receiver_emails, station_id, movement_id, nsfw_score, video_path, review_path, pw, sender_email="info@wiediversistmeingarten.org"):
+    if not receiver_emails:
+        return
+    subject = "Birdiary: Video zur Pruefung markiert"
+    password = pw
+
+    message = MIMEMultipart()
+    message["From"] = sender_email
+    message["To"] = ", ".join(receiver_emails)
+    message["Subject"] = subject
+    context = ssl.create_default_context()
+
+    text_lines = (
+        "Ein hochgeladenes Video wurde automatisch als moeglicherweise unangemessen markiert "
+        "und von der oeffentlichen Ansicht ausgeblendet, bis es geprueft wurde.\n\n"
+        f"Station: {station_id}\n"
+        f"Movement: {movement_id}\n"
+        f"NSFW-Score: {round(nsfw_score, 3)}\n"
+        f"Video: {video_path}\n\n"
+        f"Zur Pruefung: {review_path}"
+    )
+
+    text = MIMEText(text_lines)
+    message.attach(text)
+
+    text = message.as_string()
+    with smtplib.SMTP_SSL("smtp.strato.de", 465, context=context) as server:
+        server.login(sender_email, password)
+        server.sendmail(sender_email, list(receiver_emails), text)
+
+
 #send_email ("nick121298@outlook.de", "bird.jpg", "../static/data/images/svetozar-cenisev-pvqTCIOx9MQ-unsplash_1.jpg", {
 #    "bird1": 1
 #})

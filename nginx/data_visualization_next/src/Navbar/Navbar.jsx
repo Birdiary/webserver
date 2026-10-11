@@ -1,7 +1,7 @@
 import React, { Component } from 'react'
 import { AppBar, Toolbar, Typography, Button, Container, Box, IconButton, Menu, MenuItem } from '@mui/material';
 import MenuIcon from '@mui/icons-material/Menu';
-import { Link } from 'react-router-dom'; 
+import { Link, useLocation } from 'react-router-dom';
 import language from '../languages/languages';
 import { useAuth } from '../context/AuthContext';
 import "./Navbar.css";
@@ -13,6 +13,15 @@ function Header(props){
   const [anchorElNav, setAnchorElNav] = React.useState(null);
   const { user, logout } = useAuth();
   const navCopy = language[props.language]["navbar"];
+  const location = useLocation();
+  const navBtnSx = (path) => ({
+    borderRadius: 999,
+    px: 1.75,
+    mx: 0.25,
+    fontWeight: 700,
+    bgcolor: location.pathname === path ? 'rgba(255,255,255,0.16)' : 'transparent',
+    '&:hover': { bgcolor: 'rgba(255,255,255,0.22)' },
+  });
 
   const handleOpenNavMenu = (event) => {
     setAnchorElNav(event.currentTarget);
@@ -34,16 +43,15 @@ function Header(props){
       <Container style={{width: "100%", maxWidth: "none"}}>
         <Toolbar disableGutters >
           <Typography
-            variant="h6"
+            variant="h5"
             noWrap
             component="a"
             href="/"
             sx={{
               mr: 2,
               display: { xs: 'none', md: 'flex' },
-              fontFamily: 'monospace',
-              fontWeight: 700,
-              letterSpacing: '.3rem',
+              fontWeight: 600,
+              letterSpacing: '0.01em',
               color: 'inherit',
               textDecoration: 'none',
             }}
@@ -100,6 +108,11 @@ function Header(props){
                   <Typography align="center">{navCopy["ownStations"]}</Typography>
                 </MenuItem>
               ) : null}
+              {user && user.isAdmin ? (
+                <MenuItem key={"admin-moderation"} onClick={handleCloseNavMenu} component={Link} to="/view/admin/moderation" >
+                  <Typography align="center">{language[props.language]?.moderation?.navLink}</Typography>
+                </MenuItem>
+              ) : null}
               <MenuItem key={"more"} onClick={handleCloseNavMenu} component="a" href="/" >
                   <Typography align="center">{navCopy["more"]}</Typography>
                 </MenuItem>
@@ -125,9 +138,8 @@ function Header(props){
               mr: 2,
               display: { xs: 'flex', md: 'none' },
               flexGrow: 1,
-              fontFamily: 'monospace',
-              fontWeight: 700,
-              letterSpacing: '.3rem',
+              fontWeight: 600,
+              letterSpacing: '0.01em',
               color: 'inherit',
               textDecoration: 'none',
             }}
@@ -137,39 +149,55 @@ function Header(props){
           <Box sx={{ display: { xs: 'none', md: 'flex' }, width: 240, maxWidth: 380, mx: 2, flexShrink: 0 }}>
             <StationSearch languageKey={props.language} fullWidth />
           </Box>
-          <Box sx={{ flexGrow: 1, display: { xs: 'none', md: 'flex', lg:"flex" } }} >
-          <Typography variant="h4" color="inherit" style={{ flex: 1 }}>
-            <Button style={{ fontWeight : "bold"}} color="inherit" component={Link} to="/view" >{navCopy["overview"]}</Button>
-          </Typography>
+          <Box sx={{ flexGrow: 1, display: { xs: 'none', md: 'flex', lg:"flex" }, alignItems: 'center' }} >
+          <Box sx={{ flex: 1 }}>
+            <Button color="inherit" component={Link} to="/view" sx={navBtnSx('/view')}>{navCopy["overview"]}</Button>
+          </Box>
           <Button
             color="inherit"
             onClick={() => props.changeLang(props.language === "en" ? "de" : "en")}
-            sx={{ minWidth: 0, px: 1.75, mx: 0.75 }}
+            sx={{ minWidth: 0, px: 1.5, mx: 0.75, borderRadius: 999, border: '1px solid rgba(255,255,255,0.3)' }}
           >
             {props.language === "en" ? "DE" : "EN"}
           </Button>
-          <Button rel="noopener" color="inherit" component={Link} to="/view/createstation">
+          <Button rel="noopener" color="inherit" component={Link} to="/view/createstation" sx={navBtnSx('/view/createstation')}>
             {navCopy["create"]}</Button>
-          <Button rel="noopener" color="inherit" component={Link} to="/view/statistics">
+          <Button rel="noopener" color="inherit" component={Link} to="/view/statistics" sx={navBtnSx('/view/statistics')}>
             {navCopy["statistics"]}
           </Button>
-          <Button rel="noopener" color="inherit" component={Link} to="/view/validation">
+          <Button rel="noopener" color="inherit" component={Link} to="/view/validation" sx={navBtnSx('/view/validation')}>
             {navCopy["validation"]}
           </Button>
           {user ? (
-            <Button rel="noopener" color="inherit" component={Link} to="/view/own-stations">
+            <Button rel="noopener" color="inherit" component={Link} to="/view/own-stations" sx={navBtnSx('/view/own-stations')}>
               {navCopy["ownStations"]}
             </Button>
           ) : null}
-          <Button rel="noopener" color="inherit"  href="/" >
+          {user && user.isAdmin ? (
+            <Button rel="noopener" color="inherit" component={Link} to="/view/admin/moderation" sx={navBtnSx('/view/admin/moderation')}>
+              {language[props.language]?.moderation?.navLink}
+            </Button>
+          ) : null}
+          <Button rel="noopener" color="inherit" href="/" sx={navBtnSx('__external_more')}>
             {navCopy["more"]}
           </Button>
           {user ? (
-            <Button color="inherit" onClick={logout}>
+            <Button
+              color="secondary"
+              variant="contained"
+              onClick={logout}
+              sx={{ ml: 1, borderRadius: 999 }}
+            >
               {navCopy["logout"]}
             </Button>
           ) : (
-            <Button color="inherit" component={Link} to="/view/login">
+            <Button
+              color="secondary"
+              variant="contained"
+              component={Link}
+              to="/view/login"
+              sx={{ ml: 1, borderRadius: 999 }}
+            >
               {navCopy["login"]}
             </Button>
           )}

@@ -55,7 +55,7 @@ body {
 
 #footer {
   box-sizing: border-box;
-  background-color: var(--mui-palette-primary-dark, #1F5A40);
+  background-color: var(--birdiary-canopy, #0F2A20);
   color: #fff;
   position: fixed;
   bottom: 0;

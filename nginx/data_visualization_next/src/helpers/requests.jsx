@@ -253,16 +253,19 @@ function updateStation(stationId, payload, token){
     return axios.put(_url, payload, authHeaders(token));
 }
 
-function deleteStation(stationId, token, deleteData){
+function deleteStation(stationId, token){
     var _url = _env.api + `/station/${stationId}`;
-    const config = buildConfig(token, deleteData ? { deleteData: true } : null);
-    return axios.delete(_url, config);
+    return axios.delete(_url, authHeaders(token));
 }
 
-function deleteMovement(stationId, movementId, token, deleteData){
+function deleteMovement(stationId, movementId, token){
     var _url = _env.api + `/movement/${stationId}/${movementId}`;
-    const config = buildConfig(token, deleteData ? { deleteData: true } : null);
-    return axios.delete(_url, config);
+    return axios.delete(_url, authHeaders(token));
+}
+
+function deleteMovementVideoAudio(stationId, movementId, token){
+    var _url = _env.api + `/movement/${stationId}/${movementId}`;
+    return axios.delete(_url, buildConfig(token, { videoAudioOnly: true }));
 }
 
 function adminSetUserPassword(payload, token){
@@ -286,6 +289,31 @@ function adminDeleteUser(userId, token){
 function adminAssignStationOwner(stationId, payload, token){
     var _url = _env.api + `/admin/stations/${stationId}/owner`;
     return axios.put(_url, payload, authHeaders(token));
+}
+
+function reportMovement(stationId, movementId, token){
+    var _url = _env.api + `/movement/${stationId}/${movementId}/report`;
+    return axios.post(_url, {}, authHeaders(token));
+}
+
+function adminListModeration(token){
+    var _url = _env.api + '/admin/moderation';
+    return axios.get(_url, authHeaders(token));
+}
+
+function adminReviewMovement(stationId, movementId, decision, token){
+    var _url = _env.api + `/admin/moderation/${stationId}/${movementId}`;
+    return axios.post(_url, { decision: decision }, authHeaders(token));
+}
+
+function addLogbookEntry(stationId, text, token){
+    var _url = _env.api + `/station/${stationId}/logbook`;
+    return axios.post(_url, { text: text }, authHeaders(token));
+}
+
+function deleteLogbookEntry(stationId, entryId, token){
+    var _url = _env.api + `/station/${stationId}/logbook/${entryId}`;
+    return axios.delete(_url, authHeaders(token));
 }
 
 export default {
@@ -317,8 +345,14 @@ export default {
     updateStation: updateStation,
     deleteStation: deleteStation,
     deleteMovement: deleteMovement,
+    deleteMovementVideoAudio: deleteMovementVideoAudio,
     adminSetUserPassword: adminSetUserPassword,
     adminAssignStationOwner: adminAssignStationOwner,
     adminListUsers: adminListUsers,
     adminDeleteUser: adminDeleteUser,
+    addLogbookEntry: addLogbookEntry,
+    deleteLogbookEntry: deleteLogbookEntry,
+    reportMovement: reportMovement,
+    adminListModeration: adminListModeration,
+    adminReviewMovement: adminReviewMovement,
 };

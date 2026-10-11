@@ -28,6 +28,7 @@ import VerifyEmail from './VerifyEmail/VerifyEmail';
 
 import './App.css';
 import Movement from './Movement/Movement';
+import ModerationQueue from './Admin/ModerationQueue';
 
 const SentryRoutes = Sentry.withSentryReactRouterV6Routing(Routes)
 
@@ -115,6 +116,7 @@ class App extends React.Component {
                 <Route path="/view/reset-password" element={<PasswordReset language={this.state.language} />} />
                 <Route path="/view/verify-email" element={<VerifyEmail language={this.state.language} />} />
                 <Route path="/view/own-stations" element={<RequireAuth><OwnStations language={this.state.language} /></RequireAuth>} />
+                <Route path="/view/admin/moderation" element={<RequireAuth><ModerationQueue language={this.state.language} /></RequireAuth>} />
                 <Route exact path="/view" element={<OwnMap language={this.state.language} changeLang={this.changeLang} />} />
                 <Route exact path="/view/station/:id" element={<StationView language={this.state.language} />}></Route>
                 <Route path="/view/station/:id/:mov_id" element={<Movement language={this.state.language} />}></Route>

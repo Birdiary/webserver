@@ -33,7 +33,7 @@ import './CreateStation.css';
 import { Link } from 'react-router-dom';
 import language from '../languages/languages';
 import L from "leaflet";
-import CryptoJS from 'crypto-js';
+import { encryptAesCbcBase64 } from '../helpers/aes';
 import { AuthContext } from '../context/AuthContext';
 
 const center = {
@@ -111,6 +111,7 @@ class CreateStation extends React.Component {
       pwd: "",
       type: "observer",
       name: "",
+      description: "",
       downloadReady: false,
       DialogText: language[props.language]["createStation"]["creating"],
       rotation: 90,
@@ -149,6 +150,11 @@ class CreateStation extends React.Component {
   handleChange = (event) => {
     var value = event.target.value
     this.setState({ name: value });
+  };
+
+  handleDescriptionChange = (event) => {
+    var value = event.target.value
+    this.setState({ description: value });
   };
 
   handlePositionChange = (event) => {
@@ -254,11 +260,9 @@ class CreateStation extends React.Component {
     this.checkDownload()
   }
 
-  startImageCreation = () =>{
-    var key = CryptoJS.enc.Hex.parse(this.secretKey)
-    var iv = CryptoJS.enc.Hex.parse(this.secretIV);
-    const SSID = CryptoJS.AES.encrypt(this.state.SSID, key, {iv:iv});
-    const password = CryptoJS.AES.encrypt(this.state.pwd, key, {iv:iv});
+  startImageCreation = async () => {
+    const SSID = await encryptAesCbcBase64(this.state.SSID, this.secretKey, this.secretIV);
+    const password = await encryptAesCbcBase64(this.state.pwd, this.secretKey, this.secretIV);
     const payload = {
     "wlanCredentials": {
       "SSID": SSID,
@@ -267,7 +271,6 @@ class CreateStation extends React.Component {
     "rotation": this.state.rotation,
     "time": this.state.time
   }
-  console.log(payload)
   requests.createImage(this.state.id, payload)
 }
 
@@ -289,6 +292,7 @@ class CreateStation extends React.Component {
     const stationSoftware = normalizeSoftware(this.state.stationSoftware);
     const payload = {
       "name": this.state.name,
+      "description": this.state.description,
       "location": this.state.position,
       "type": this.state.type,
       "software": stationSoftware,
@@ -360,6 +364,18 @@ class CreateStation extends React.Component {
           label={createCopy["name"]}
           value={this.state.name}
           onChange={this.handleChange}
+        />
+        <br />
+        <br />
+        <TextField style={{ width: "50vw" }}
+          id="description"
+          name="description"
+          label={createCopy["descriptionLabel"]}
+          helperText={createCopy["descriptionHelper"]}
+          value={this.state.description}
+          onChange={this.handleDescriptionChange}
+          multiline
+          minRows={3}
         />
         <br />
         <br />

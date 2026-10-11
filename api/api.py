@@ -4,7 +4,8 @@ from pymongo import MongoClient
 import json
 from flask_uploads import configure_uploads, IMAGES, UploadSet, AUDIO, ALL
 from scripts.classify_birds import classify
-from scripts.email_service import send_email, send_password_reset_email, send_email_verification_email
+from scripts.moderate_content import nsfw_scores
+from scripts.email_service import send_email, send_password_reset_email, send_email_verification_email, send_moderation_alert_email
 from sys import modules
 from os.path import basename, splitext
 from datetime import datetime, timedelta, date
@@ -258,6 +259,8 @@ ADMIN_EMAILS = set(
     for email in os.getenv('ADMIN_EMAILS', '').split(',')
     if email.strip()
 )
+NSFW_REVIEW_THRESHOLD = float(os.getenv('NSFW_REVIEW_THRESHOLD', '0.9'))
+MODERATION_HIDDEN_STATUSES = ("pending_review", "rejected")
 
 
 app = Flask(__name__)
@@ -449,6 +452,26 @@ def is_admin_user(user):
     if user.get("isAdmin"):
         return True
     return is_admin_email(user.get("email"))
+
+
+def can_view_flagged_movements(station, user, apikey):
+    station_key = ensure_station_key(station) if station else None
+    return bool(
+        API_KEY == apikey
+        or (station_key and station_key == apikey)
+        or is_station_owner(station, user)
+        or is_admin_user(user)
+    )
+
+
+def moderation_visibility_filter(station, user, apikey):
+    if can_view_flagged_movements(station, user, apikey):
+        return {}
+    return {"moderation.status": {"$nin": list(MODERATION_HIDDEN_STATUSES)}}
+
+
+def is_movement_hidden(movement):
+    return (movement.get("moderation") or {}).get("status") in MODERATION_HIDDEN_STATUSES
 
 
 def require_admin_user():
@@ -1557,10 +1580,12 @@ def videoAnalysis(filename, movement_id, station_id, movement):
         print(f"videoAnalysis: station {station_id} not found")
     #print(total_frames)
     result=[]
+    frames_for_moderation = []
     for fno in range(0, total_frames, 10):
         cap.set(cv2.CAP_PROP_POS_FRAMES, fno)
         _, image = cap.read()
         result.append(classify(image))
+        frames_for_moderation.append(image)
         # read next frame
     output = {}
     for i in range(len(result)): 
@@ -1586,10 +1611,26 @@ def videoAnalysis(filename, movement_id, station_id, movement):
         birds.append({"latinName":key, "germanName": germanName, "score" : value})
     #print(birds)
 
+    try:
+        moderation_scores = nsfw_scores(frames_for_moderation)
+    except Exception as e:
+        print(f"NSFW moderation failed: {e}", flush=True)
+        moderation_scores = []
+    max_nsfw_score = max(moderation_scores) if moderation_scores else 0.0
+    is_flagged = max_nsfw_score >= NSFW_REVIEW_THRESHOLD
+
     newMovement= dict()
 
     newMovement["detections"] = birds
     newMovement["video"] = str(host)+ "/api/uploads/videos/" + filename
+    newMovement["moderation"] = {
+        "status": "pending_review" if is_flagged else "clear",
+        "nsfwScore": max_nsfw_score,
+        "flaggedAt": datetime.utcnow() if is_flagged else None,
+        "reviewedAt": None,
+        "reviewedBy": None,
+        "reportedBy": None,
+    }
 
     count = station.get("count", {})
     newCount = dict(count)
@@ -1623,7 +1664,17 @@ def videoAnalysis(filename, movement_id, station_id, movement):
                     print(send_email)
                     #send_email(station["mail"]["adresses"][0], filename, str(host)+ "/api/uploads/videos/" + filename, birds, pwd, str(host) +"/view/station/" +station_id )
         except:
-                print("mail to failed") 
+                print("mail to failed")
+
+    if is_flagged and ADMIN_EMAILS:
+        try:
+            review_url = f"{host}/view/admin/moderation"
+            send_moderation_alert_email(
+                list(ADMIN_EMAILS), station_id, movement_id, max_nsfw_score,
+                newMovement["video"], review_url, pwd
+            )
+        except Exception as e:
+            print(f"moderation alert email failed: {e}", flush=True)
 
     db["movements_"+station_id].update_one({"mov_id": movement_id}, {'$set': newMovement})
     completeMovement = db["movements_"+station_id].find_one({"mov_id": movement_id}, {'_id' : False})
@@ -1681,9 +1732,11 @@ def videoAnalysisImage(filenames, movement_id, station_id, movement):
     station = stations.find_one({"station_id":station_id})
     #print(total_frames)
     result=[]
+    frames_for_moderation = []
     for files in filenames:
         image_array = cv2.imread('uploads/disk/images/' + files)
         result.append(classify(image_array))
+        frames_for_moderation.append(image_array)
         # read next frame
     output = {}
     for i in range(len(result)): 
@@ -1713,9 +1766,25 @@ def videoAnalysisImage(filenames, movement_id, station_id, movement):
         birds.append({"latinName":key, "germanName": germanName, "score" : value})
     #print(birds)
 
+    try:
+        moderation_scores = nsfw_scores(frames_for_moderation)
+    except Exception as e:
+        print(f"NSFW moderation failed: {e}", flush=True)
+        moderation_scores = []
+    max_nsfw_score = max(moderation_scores) if moderation_scores else 0.0
+    is_flagged = max_nsfw_score >= NSFW_REVIEW_THRESHOLD
+
     newMovement= dict()
 
     newMovement["detections"] = birds
+    newMovement["moderation"] = {
+        "status": "pending_review" if is_flagged else "clear",
+        "nsfwScore": max_nsfw_score,
+        "flaggedAt": datetime.utcnow() if is_flagged else None,
+        "reviewedAt": None,
+        "reviewedBy": None,
+        "reportedBy": None,
+    }
 
 
     videofile= "uploads/disk/videos/" + station_id + movement_id + ".mp4"
@@ -1752,7 +1821,17 @@ def videoAnalysisImage(filenames, movement_id, station_id, movement):
                     print(send_email)
                     #send_email(station["mail"]["adresses"][0], videofile, str(host)+ "/api/uploads/videos/" + videofile, birds, pwd, str(host) +"/view/station/" +station_id )
         except:
-                print("mail to failed") 
+                print("mail to failed")
+
+    if is_flagged and ADMIN_EMAILS:
+        try:
+            review_url = f"{host}/view/admin/moderation"
+            send_moderation_alert_email(
+                list(ADMIN_EMAILS), station_id, movement_id, max_nsfw_score,
+                newMovement["video"], review_url, pwd
+            )
+        except Exception as e:
+            print(f"moderation alert email failed: {e}", flush=True)
 
     db["movements_"+station_id].update_one({"mov_id": movement_id}, {'$set': newMovement})
     completeMovement = db["movements_"+station_id].find_one({"mov_id": movement_id}, {'_id' : False})
@@ -2168,7 +2247,8 @@ def station(station_id: str):
             response_station.pop("mail", None)
             response_station.pop("key", None)
         movements_collection = db["movements_" + station_id]
-        movements_cursor = movements_collection.find({}, {'_id' : False}).sort("start_date",-1)
+        visibility_filter = {} if (has_api_access or is_owner or is_admin) else {"moderation.status": {"$nin": list(MODERATION_HIDDEN_STATUSES)}}
+        movements_cursor = movements_collection.find(visibility_filter, {'_id' : False}).sort("start_date",-1)
         if movement_offset > 0:
             movements_cursor = movements_cursor.skip(movement_offset)
         if movement_limit > 0:
@@ -2176,7 +2256,7 @@ def station(station_id: str):
         movements = list(movements_cursor)
         movements_meta = None
         if movement_limit > 0 or movement_offset > 0:
-            total_movements = movements_collection.count_documents({})
+            total_movements = movements_collection.count_documents(visibility_filter)
             movements_meta = {
                 "limit": movement_limit,
                 "offset": movement_offset,
@@ -2325,6 +2405,14 @@ def add_movement(station_id: str):
     movementsClass["end_date"] = body['end_date']
     movementsClass["weight"] = body['weight']
     movementsClass["detections"] = []
+    movementsClass["moderation"] = {
+        "status": "clear",
+        "nsfwScore": None,
+        "flaggedAt": None,
+        "reviewedAt": None,
+        "reviewedBy": None,
+        "reportedBy": None,
+    }
     name = "audio_" +str(datetime.now()).replace(" ", "") + "."
     audio = request.files[body['audio']]
     filename = audios.save(audio, name = name)
@@ -2381,6 +2469,14 @@ def add_movement_image(station_id: str):
     movementsClass["end_date"] = body['end_date']
     movementsClass["weight"] = body['weight']
     movementsClass["detections"] = []
+    movementsClass["moderation"] = {
+        "status": "clear",
+        "nsfwScore": None,
+        "flaggedAt": None,
+        "reviewedAt": None,
+        "reviewedBy": None,
+        "reportedBy": None,
+    }
     name = "audio_" +str(datetime.now()).replace(" ", "") + "."
     audio = request.files[body['audio']]
     filename = audios.save(audio, name = name)
@@ -2433,8 +2529,16 @@ def handle_movement(station_id: str, movement_id: str):
         db["movements_" + station_id].delete_many({"mov_id": movement_id})
         return jsonify(str(station_id)), 200
         
-    movement = db["movements_" + station_id].find({"mov_id": movement_id}, {'_id' : False})
-    movement = list(movement)[0]
+    movement_docs = list(db["movements_" + station_id].find({"mov_id": movement_id}, {'_id' : False}))
+    if not movement_docs:
+        return "not found", 404
+    movement = movement_docs[0]
+    if is_movement_hidden(movement):
+        apikey = request.args.get("apikey")
+        user = get_authenticated_user()
+        station = stations.find_one({"station_id": station_id}, {'_id': False})
+        if not can_view_flagged_movements(station, user, apikey):
+            return "not found", 404
     return jsonify(movement)
 
 @app.route('/api/movement/<station_id>', methods=['GET'])
@@ -2450,10 +2554,17 @@ def search_Movements(station_id: str):
     undetected_raw = request.args.get('undetected')
     detection_first_raw = request.args.get('detection_first')
     has_validation_raw = request.args.get('has_validation')
+    apikey = request.args.get('apikey')
 
     query = {}
     conditions = []
     print(species, flush=True)
+
+    station = stations.find_one({"station_id": station_id}, {'_id': False})
+    auth_user = get_authenticated_user()
+    visibility_filter = moderation_visibility_filter(station, auth_user, apikey)
+    if visibility_filter:
+        conditions.append(visibility_filter)
 
     # Validation filter
     if has_validation_raw and has_validation_raw.lower() in ['true', '1', 'yes']:
@@ -2553,6 +2664,39 @@ def search_Movements(station_id: str):
 
     movements = list(cursor)
     return jsonify(movements), 200
+
+@app.route('/api/movement/<station_id>/<movement_id>/report', methods=['POST'])
+def report_movement(station_id: str, movement_id: str):
+    movement_docs = list(db["movements_" + station_id].find({"mov_id": movement_id}, {'_id': False}))
+    if not movement_docs:
+        return "not found", 404
+    movement = movement_docs[0]
+    current_status = (movement.get("moderation") or {}).get("status")
+    if current_status in MODERATION_HIDDEN_STATUSES:
+        return jsonify({"message": "Already flagged.", "status": current_status}), 200
+
+    user = get_authenticated_user()
+    reporter = user.get("email") if user else "anonymous"
+    now = datetime.utcnow()
+    db["movements_" + station_id].update_one(
+        {"mov_id": movement_id},
+        {'$set': {
+            "moderation.status": "pending_review",
+            "moderation.flaggedAt": now,
+            "moderation.reportedBy": reporter,
+        }}
+    )
+    if ADMIN_EMAILS:
+        try:
+            review_url = f"{host}/view/admin/moderation"
+            send_moderation_alert_email(
+                list(ADMIN_EMAILS), station_id, movement_id,
+                (movement.get("moderation") or {}).get("nsfwScore") or 0.0,
+                movement.get("video"), review_url, pwd
+            )
+        except Exception as e:
+            print(f"moderation report email failed: {e}", flush=True)
+    return jsonify({"message": "Reported for review.", "status": "pending_review"}), 200
 
 @app.route('/api/uploads/images/<filename>')
 def getImages(filename):
@@ -2691,9 +2835,14 @@ def getMovement():
         return jsonify({}), 404
     randomCollection = random.choice(movementCollections)
     print(randomCollection, flush=True)
-    movement = db[randomCollection].aggregate([{ "$sample": { "size": 1 } } ])
+    movement = db[randomCollection].aggregate([
+        {"$match": {"moderation.status": {"$nin": list(MODERATION_HIDDEN_STATUSES)}}},
+        {"$sample": {"size": 1}}
+    ])
     movemntList = list(movement)
     print(movemntList, flush=True)
+    if not movemntList:
+        return jsonify({}), 404
     movement = movemntList[0]
     movement.pop("_id")
 
@@ -3511,6 +3660,43 @@ def admin_assign_station_owner(station_id):
     stations.update_one({"station_id": station_id}, {'$set': {"ownerId": str(target_user["_id"])}})
     updated_station = stations.find_one({"station_id": station_id}, {'_id': False})
     return jsonify({"message": "Station owner updated.", "station": updated_station}), 200
+
+
+@app.route('/api/admin/moderation', methods=['GET'])
+def admin_list_moderation_queue():
+    require_admin_user()
+    pending = []
+    for col in db.list_collection_names():
+        if not col.startswith("movements_"):
+            continue
+        station_id = col[len("movements_"):]
+        for movement in db[col].find({"moderation.status": "pending_review"}, {'_id': False}):
+            movement["station_id"] = movement.get("station_id") or station_id
+            pending.append(movement)
+    pending.sort(key=lambda m: (m.get("moderation") or {}).get("flaggedAt") or datetime.min, reverse=True)
+    return jsonify(pending), 200
+
+
+@app.route('/api/admin/moderation/<station_id>/<movement_id>', methods=['POST'])
+def admin_review_movement(station_id: str, movement_id: str):
+    admin_user = require_admin_user()
+    body = request.get_json() or {}
+    decision = (body.get('decision') or '').strip().lower()
+    if decision not in ('approved', 'rejected'):
+        return jsonify({"message": "decision must be 'approved' or 'rejected'."}), 400
+    new_status = "clear" if decision == "approved" else "rejected"
+    result = db["movements_" + station_id].update_one(
+        {"mov_id": movement_id},
+        {'$set': {
+            "moderation.status": new_status,
+            "moderation.reviewedAt": datetime.utcnow(),
+            "moderation.reviewedBy": str(admin_user["_id"]),
+        }}
+    )
+    if result.matched_count == 0:
+        return jsonify({"message": "Movement not found."}), 404
+    updated = db["movements_" + station_id].find_one({"mov_id": movement_id}, {'_id': False})
+    return jsonify({"message": "Reviewed.", "movement": updated}), 200
 
 seed_nightly_statistics()
 

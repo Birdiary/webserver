@@ -116,6 +116,21 @@ For paged station loading, `GET /api/station/<station_id>` also supports:
 
 and returns `movementsMeta` (`limit`, `offset`, `returned`, `total`, `hasMore`) used by the UI "load more" workflow.
 
+### Content moderation (NSFW filtering)
+
+Uploaded videos/images are scored for NSFW content with a local model (`opennsfw2`, no network calls at runtime) as part of the existing `videoAnalysis`/`videoAnalysisImage` background jobs — no new queue required. A movement whose highest-scoring sampled frame is at or above `NSFW_REVIEW_THRESHOLD` is set to `moderation.status = "pending_review"` and hidden from all public read endpoints (`GET /api/station/<id>`, `GET /api/movement/<id>`, `GET /api/movement/<id>/<mov_id>`, `GET /api/movement`) until an admin reviews it; admins, the station owner, and requests authenticated with the station's or global API key still see it. Admins configured via `ADMIN_EMAILS` get an email alert when something is flagged.
+
+Any viewer can also report a movement manually: `POST /api/movement/<station_id>/<movement_id>/report` — this sets the same `pending_review` status regardless of the automatic score, as a catch-all for content the model doesn't recognize (e.g. violence).
+
+Admin review:
+
+- `GET /api/admin/moderation` — list all movements currently `pending_review`, across all stations.
+- `POST /api/admin/moderation/<station_id>/<movement_id>` with body `{"decision": "approved"|"rejected"}` — `approved` clears the movement back to normal visibility, `rejected` keeps it permanently hidden from public endpoints (the file itself is not deleted).
+
+Configure in `server.env`:
+
+- `NSFW_REVIEW_THRESHOLD=0.9` (default) — frame NSFW probability (0-1) at or above which a movement is auto-flagged.
+
 ## How to Contribute
 Thank you for considering contributing to Birdiary. Birdiary is an open source project, and we love to receive contributions from our community — you!
 There are many ways to contribute, from writing tutorials or blog posts, improving the documentation, submitting bug reports and feature requests or writing code which can be incorporated into Birdiary itself.
