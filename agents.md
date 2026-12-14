@@ -19,7 +19,7 @@
 | Worker (default+scheduler) | `worker` | [docker-compose.yml](docker-compose.yml) | Runs `rq worker default image statistics --with-scheduler` to drain high priority jobs | Redis, same image+volume as API |
 | Worker (general) | `worker2` | [docker-compose.yml](docker-compose.yml) | Secondary `rq worker default` for throughput | Redis |
 | Worker (named queues) | `worker3` | [docker-compose.yml](docker-compose.yml) | Targets `default image statistics` queues | Redis |
-| React UI | `ui` (dev only) | [nginx/data_visualization](nginx/data_visualization) | Citizen dashboard (maps, charts, validation views) | API, nginx proxy |
+| React UI | `ui` (dev only) | [nginx/data_visualization_next](nginx/data_visualization_next) | Citizen dashboard (maps, charts, validation views) | API, nginx proxy |
 | nginx | `nginx` | [nginx/dev.conf](nginx/dev.conf), [nginx/prod.conf](nginx/prod.conf) | Static hosting, reverse proxy, TLS termination | API, UI build, Certbot volumes |
 | MongoDB | `mongodb` | docker hub `mongo:latest` | Primary datastore for domain objects | db-data volume |
 | Redis | `redis` | docker hub `redis:6.2-alpine` | Queue + cache backing RQ | — |
@@ -58,9 +58,9 @@
 - Workers mount `./data/uploads` so post-processed media stays accessible to the API service.
 
 ## React UI Agent
-- Source sits in [nginx/data_visualization](nginx/data_visualization); it is a Create React App workspace with dependencies listed in [package.json](nginx/data_visualization/package.json) (MUI 5, React 17, Chart.js, Leaflet, ApexCharts, Axios, Formik/Yup, etc.).
+- Source sits in [nginx/data_visualization_next](nginx/data_visualization_next); it is a Vite workspace with dependencies listed in [package.json](nginx/data_visualization_next/package.json) (React 19, MUI, Chart.js, Leaflet, ApexCharts, Axios, etc.).
 - Key feature folders inside `src/` include `Map`, `Statistics`, `Station/visualization`, `Movement`, `CreateStation`, `Validation`, and `Navbar`, mirroring dashboard views for live monitoring, charting, and validator workflows.
-- Dev mode runs through `npm start` (`ui` service in [docker-compose-dev.yml](docker-compose-dev.yml)) and proxies via nginx at `/view` per [nginx/dev.conf](nginx/dev.conf). Production bundles are created by `npm run build` inside `nginx/data_visualization/Dockerfile` (referenced by the nginx production build stage) and served by nginx.
+- Dev mode runs the Vite dev server on :3001 (`ui` service in [docker-compose-dev.yml](docker-compose-dev.yml)), proxied by nginx at `/view` per [nginx/dev.conf](nginx/dev.conf). Production bundles are created by `npm run build` in the first stage of [nginx/Dockerfile](nginx/Dockerfile) and served by nginx.
 
 ## Reverse Proxy Agent (nginx)
 - Dev proxy ([nginx/Dockerfile.dev](nginx/Dockerfile.dev)) copies localized templates into `/usr/share/nginx/html`, swaps the default conf, and exposes port 8080 with generous upload limits and permissive CORS ([nginx/dev.conf](nginx/dev.conf)).
@@ -80,7 +80,7 @@
 - [api/static/api.yaml](api/static/api.yaml) is the OpenAPI spec served by that Redoc page (`nginx/templates/redoc/index.html` points `spec-url` at `/static/api.yaml`). **Whenever a route in `api.py` is added, removed, or has its parameters/behavior changed, update the matching path in `api.yaml` in the same change** — it is hand-maintained, not generated, so it silently drifts otherwise.
 
 ## Local & Production Workflows
-1. **Development**: `docker-compose --file docker-compose-dev.yml up` starts API, MongoDB, Redis, nginx proxy, RQ workers, dashboard, and live React UI. The UI code mounts directly from `nginx/data_visualization` for hot reloads (see [README.md](README.md)).
+1. **Development**: `docker-compose --file docker-compose-dev.yml up` starts API, MongoDB, Redis, nginx proxy, RQ workers, dashboard, and live React UI. The UI code mounts directly from `nginx/data_visualization_next` for hot reloads (see [README.md](README.md)).
 2. **Production**: `docker-compose up` builds the API, compiles the React UI through the nginx multi-stage Dockerfile, and runs nginx with TLS and the Certbot sidecar. Workers are duplicated for throughput, and the API listens behind nginx on 80/443.
 3. **Environment**: Populate `server.env` with Mail credentials, Sentry DSN overrides, API keys, MQTT/opensensemap secrets before launching.
 
@@ -93,4 +93,4 @@
 ## Next Steps When Extending
 1. Add new agents/services by updating both compose files and documenting their dependencies here.
 2. When introducing new queues, register them under both the API (queue creation) and the worker command list so jobs are drained.
-3. For UI features, coordinate API contract changes with React reducers/components under `nginx/data_visualization/src` and keep nginx routes in sync.
+3. For UI features, coordinate API contract changes with React reducers/components under `nginx/data_visualization_next/src` and keep nginx routes in sync.

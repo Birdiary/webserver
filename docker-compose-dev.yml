@@ -19,7 +19,6 @@ services:
     depends_on:
       - mongodb
       - redis
-    privileged: true
 
 
   mongodb:
@@ -43,26 +42,9 @@ services:
       - api
       - ui
 
+  # Vite dev server for the React dashboard (hot reload). nginx proxies
+  # http://localhost:8080/view to it; also reachable directly at http://localhost:3001/view.
   ui:
-    build:
-      context: ./nginx/data_visualization
-      dockerfile: Dockerfile.dev
-    volumes:
-      - './nginx/data_visualization:/usr/src/app'
-      - '/usr/src/app/node_modules'
-    ports:
-      - 3000:3000
-    environment:
-      - NODE_ENV=development
-      - CHOKIDAR_USEPOLLING=true
-      - WATCHPACK_POLLING=true
-    depends_on:
-      - api
-
-  # Modernized (Vite) dashboard, run in parallel with the old CRA `ui` for
-  # side-by-side comparison. Reachable directly at http://localhost:3001/view
-  # while the old app stays at http://localhost:8080/view. Remove at cutover.
-  ui-next:
     build:
       context: ./nginx/data_visualization_next
       dockerfile: Dockerfile.dev
@@ -73,8 +55,6 @@ services:
       - 3001:3001
     environment:
       - NODE_ENV=development
-      - CHOKIDAR_USEPOLLING=true
-      - WATCHPACK_POLLING=true
     depends_on:
       - api
 
@@ -103,6 +83,9 @@ services:
 
   redis:
     image: redis:7.4-alpine
+    command: redis-server --appendonly yes
+    volumes:
+      - ./data/redis:/data
 
 volumes:
   db-data:
