@@ -257,7 +257,7 @@ class OwnMap extends React.Component {
                 </IconButton>
               </Toolbar>
             </AppBar>
-            <h1 style={{ textAlign: "center", color: "var(--mui-palette-primary-main, #2E7D5B)" }}> {language[this.props.language]["dashboard"]["header"]}</h1>
+            <h1 style={{ textAlign: "center", color: "var(--mui-palette-primary-main, #FF8C00)" }}> {language[this.props.language]["dashboard"]["header"]}</h1>
 
             <ApexChart language={this.props.language} />
 

@@ -1,10 +1,10 @@
 /* Themed Leaflet popups + controls to match the Birdiary nature palette. */
 .leaflet-popup-content-wrapper {
   background: var(--mui-palette-background-paper, #ffffff);
-  color: var(--mui-palette-text-primary, #1e2a24);
+  color: var(--mui-palette-text-primary, #212121);
   border-radius: 14px;
   border: 1px solid var(--mui-palette-divider, rgba(30, 42, 36, 0.12));
-  border-top: 4px solid var(--mui-palette-primary-main, #2e7d5b);
+  border-top: 4px solid var(--mui-palette-primary-main, #FF8C00);
   box-shadow: 0 12px 34px -14px rgba(16, 24, 20, 0.45);
   font-family: "Inter Variable", "Inter", -apple-system, BlinkMacSystemFont,
     "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
@@ -17,7 +17,7 @@
 }
 
 .leaflet-popup-content b {
-  color: var(--mui-palette-primary-main, #2e7d5b);
+  color: var(--mui-palette-primary-main, #FF8C00);
 }
 
 .leaflet-popup-content .MuiDivider-root {
@@ -31,11 +31,11 @@
 }
 
 .leaflet-popup-close-button {
-  color: var(--mui-palette-text-secondary, #55645c) !important;
+  color: var(--mui-palette-text-secondary, #616161) !important;
   padding: 8px 8px 0 0 !important;
 }
 .leaflet-popup-close-button:hover {
-  color: var(--mui-palette-primary-main, #2e7d5b) !important;
+  color: var(--mui-palette-primary-main, #FF8C00) !important;
   background: transparent !important;
 }
 
@@ -47,9 +47,9 @@
   box-shadow: 0 6px 18px -10px rgba(16, 24, 20, 0.4);
 }
 .leaflet-bar a {
-  color: var(--mui-palette-text-primary, #1e2a24);
+  color: var(--mui-palette-text-primary, #212121);
 }
 .leaflet-bar a:hover {
-  background: var(--mui-palette-action-hover, rgba(46, 125, 91, 0.08));
-  color: var(--mui-palette-primary-main, #2e7d5b);
+  background: var(--mui-palette-action-hover, rgba(255, 140, 0, 0.08));
+  color: var(--mui-palette-primary-main, #FF8C00);
 }

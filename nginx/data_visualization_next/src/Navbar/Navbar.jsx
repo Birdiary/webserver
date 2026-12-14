@@ -9,6 +9,15 @@ import StationSearch from './StationSearch';
 //import { ReactComponent as SnowEnable} from '../helpers/icons/snow-enable.svg'
 //import { ReactComponent as SnowDisable } from '../helpers/icons/snow-disable.svg'
 
+// White pill on the orange app bar (a coloured button would disappear into it).
+const navCtaSx = {
+  ml: 1,
+  borderRadius: 999,
+  bgcolor: '#fff',
+  color: 'primary.dark',
+  '&:hover': { bgcolor: 'rgba(255,255,255,0.85)' },
+};
+
 function Header(props){
   const [anchorElNav, setAnchorElNav] = React.useState(null);
   const { user, logout } = useAuth();
@@ -183,20 +192,18 @@ function Header(props){
           </Button>
           {user ? (
             <Button
-              color="secondary"
               variant="contained"
               onClick={logout}
-              sx={{ ml: 1, borderRadius: 999 }}
+              sx={navCtaSx}
             >
               {navCopy["logout"]}
             </Button>
           ) : (
             <Button
-              color="secondary"
               variant="contained"
               component={Link}
               to="/view/login"
-              sx={{ ml: 1, borderRadius: 999 }}
+              sx={navCtaSx}
             >
               {navCopy["login"]}
             </Button>

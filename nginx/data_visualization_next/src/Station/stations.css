@@ -3,9 +3,9 @@
     padding: 24px;
     border-radius: 18px;
     border: 1px solid var(--mui-palette-divider, rgba(30, 42, 36, 0.12));
-    border-left: 8px solid var(--mui-palette-primary-main, #2E7D5B);
+    border-left: 8px solid var(--mui-palette-primary-main, #FF8C00);
     background:
-      linear-gradient(135deg, var(--mui-palette-background-paper, #fff) 0%, rgba(76, 165, 125, 0.10) 100%);
+      linear-gradient(135deg, var(--mui-palette-background-paper, #fff) 0%, rgba(255, 165, 0, 0.10) 100%);
     box-shadow: 0 18px 30px rgba(16, 24, 20, 0.10);
 }
 
@@ -20,14 +20,14 @@
 .station-special-birds__timestamp {
     font-size: 0.9rem;
     font-weight: 600;
-    color: var(--mui-palette-primary-main, #2E7D5B);
+    color: var(--mui-palette-primary-main, #FF8C00);
 }
 
 .station-special-birds__description {
     margin-top: 8px;
     margin-bottom: 20px;
     max-width: 720px;
-    color: var(--mui-palette-text-secondary, #55645C);
+    color: var(--mui-palette-text-secondary, #616161);
 }
 
 .station-special-birds__card {
@@ -49,6 +49,6 @@
 .station-special-birds--empty {
     border-style: dashed;
     border-width: 2px;
-    border-color: var(--mui-palette-primary-light, #4CA57D);
+    border-color: var(--mui-palette-primary-light, #FFB347);
     text-align: center;
 }

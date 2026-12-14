@@ -32,7 +32,7 @@ function Statistics(props) {
   // The 'StatisticsView' component takes in three props: 'language', 'view', and 'data'.
   return (
     <div>
-      <h1 style={{ textAlign: "center", marginBottom: "3px", color: "var(--mui-palette-primary-main, #2E7D5B)", fontWeight: 700, letterSpacing: "-0.01em" }}>Statistiken zu allen Stationen</h1>
+      <h1 style={{ textAlign: "center", marginBottom: "3px", color: "var(--mui-palette-primary-main, #FF8C00)", fontWeight: 700, letterSpacing: "-0.01em" }}>Statistiken zu allen Stationen</h1>
       {data ? 
         <div>
           <StatisticsView language={props.language} view={"all"} data={data}></StatisticsView>

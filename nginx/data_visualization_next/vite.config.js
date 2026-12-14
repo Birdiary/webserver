@@ -22,5 +22,8 @@ export default defineConfig({
     environment: 'jsdom',
     globals: true,
     setupFiles: './src/setupTests.jsx',
+    // e2e/ holds Playwright specs (run via `npm run test:e2e`), not Vitest tests.
+    include: ['src/**/*.{test,spec}.{js,jsx}'],
+    passWithNoTests: true,
   },
 });

@@ -132,7 +132,7 @@ function EBSW(props) {
           style={{ maxHeight: 180, maxWidth: "100%", marginBottom: 16 }}
           onError={(e) => { e.target.style.display = "none"; }}
         />
-        <h1 style={{ color: "var(--mui-palette-primary-main, #2E7D5B)" }}>{lang.title}</h1>
+        <h1 style={{ color: "var(--mui-palette-primary-main, #FF8C00)" }}>{lang.title}</h1>
         <p style={{ fontSize: "1.1rem", maxWidth: 720, margin: "0 auto 24px" }}>
           {lang.intro}
         </p>
@@ -169,7 +169,7 @@ function EBSW(props) {
           <Alert severity="warning">{lang.error}</Alert>
         ) : stats ? (
           <div>
-            <Box sx={{ backgroundColor: "rgba(46,125,91,0.06)", border: "1px solid", borderColor: "divider", borderRadius: 2, p: 3, mb: 4 }}>
+            <Box sx={{ backgroundColor: "rgba(255, 140, 0,0.06)", border: "1px solid", borderColor: "divider", borderRadius: 2, p: 3, mb: 4 }}>
               <h3 style={{ marginTop: 0 }}>{lang.overviewTitle}</h3>
               <Grid container spacing={3} style={{ marginBottom: 8 }}>
               {statCards.map((item) => (
@@ -178,7 +178,7 @@ function EBSW(props) {
                     style={{
                       textAlign: "center",
                       padding: "16px 8px",
-                      border: "2px solid var(--mui-palette-primary-main, #2E7D5B)",
+                      border: "2px solid var(--mui-palette-primary-main, #FF8C00)",
                       borderRadius: 8,
                     }}
                   >
@@ -186,7 +186,7 @@ function EBSW(props) {
                       style={{
                         fontSize: "2.2rem",
                         fontWeight: 700,
-                        color: "var(--mui-palette-primary-main, #2E7D5B)",
+                        color: "var(--mui-palette-primary-main, #FF8C00)",
                       }}
                     >
                       {item.value ?? 0}

@@ -55,7 +55,7 @@ body {
 
 #footer {
   box-sizing: border-box;
-  background-color: var(--birdiary-canopy, #0F2A20);
+  background-color: var(--birdiary-canopy, #FFA500);
   color: #fff;
   position: fixed;
   bottom: 0;

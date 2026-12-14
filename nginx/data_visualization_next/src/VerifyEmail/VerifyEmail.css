@@ -14,7 +14,7 @@
   max-width: 520px;
   padding: 32px;
   border-radius: 16px;
-  border-top: 4px solid var(--birdiary-accent, #C8732E);
+  border-top: 4px solid var(--birdiary-accent, #FFA500);
 }
 
 .verify-email-tabs {

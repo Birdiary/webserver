@@ -1,14 +1,12 @@
 import { createTheme } from '@mui/material/styles';
 
-// Birdiary "field journal" design system — a deep forest canopy palette with a
-// warm amber accent borrowed from autumn plumage, paired editorial-style
-// display serif headlines (Fraunces) against calm Inter body text. This is a
-// deliberate departure from the old orange dashboard chrome: dark glass
-// navigation, pill-shaped actions, and an accent colour that is never green
-// *or* orange. Light-only on purpose: the app has many surfaces with fixed
-// light backgrounds, so an OS-driven dark mode would leave light text on
-// light panels. Colors are emitted as CSS variables so custom stylesheets
-// (footer, map popup, highlight panels) can reuse them via var(--mui-palette-*).
+// Birdiary design system: layout, typography and components from the redesign,
+// colours kept from the original dashboard — orange chrome (app bar, footer)
+// with dark-orange accents on white. Light-only on purpose: the app has many
+// surfaces with fixed light backgrounds, so an OS-driven dark mode would leave
+// light text on light panels. Colors are emitted as CSS variables so custom
+// stylesheets (footer, map popup, highlight panels) can reuse them via
+// var(--mui-palette-*).
 const FONT_STACK =
   '"Inter Variable", "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif';
 const DISPLAY_FONT_STACK =
@@ -16,23 +14,20 @@ const DISPLAY_FONT_STACK =
 
 // Exposed as CSS vars (--birdiary-accent, --birdiary-canopy) for non-MUI
 // stylesheets that want the same signature colours outside the palette.
-export const ACCENT = '#C8732E';
-export const ACCENT_DARK = '#9C5420';
-export const CANOPY = '#0F2A20';
+export const ACCENT = '#FFA500';
+export const ACCENT_DARK = '#FF8C00';
+export const CANOPY = '#FFA500';
 
 const theme = createTheme({
   cssVariables: true,
   palette: {
     mode: 'light',
-    primary: { main: '#2E7D5B', dark: '#1F5A40', light: '#4CA57D', contrastText: '#ffffff' },
-    // Secondary is the warm amber signature accent — used sparingly for
-    // highlights, badges and the handful of CTAs that should stand apart
-    // from the green chrome (never used for large surfaces).
-    secondary: { main: ACCENT, dark: ACCENT_DARK, light: '#E0A066', contrastText: '#ffffff' },
-    success: { main: '#2E7D5B' },
-    background: { default: '#F7F4EC', paper: '#FFFFFF' },
-    text: { primary: '#182420', secondary: '#55645C' },
-    divider: 'rgba(30,42,36,0.12)',
+    primary: { main: '#FF8C00', dark: '#E07000', light: '#FFB347', contrastText: '#ffffff' },
+    secondary: { main: ACCENT, dark: ACCENT_DARK, light: '#FFC04D', contrastText: '#ffffff' },
+    success: { main: '#4CAF50' },
+    background: { default: '#FFFFFF', paper: '#FFFFFF' },
+    text: { primary: '#212121', secondary: '#616161' },
+    divider: 'rgba(0,0,0,0.12)',
   },
   shape: { borderRadius: 14 },
   typography: {
