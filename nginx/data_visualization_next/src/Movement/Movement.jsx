@@ -8,6 +8,7 @@ import language from "../languages/languages";
 import ValidationForm from "../Validation/ValidationForm";
 import options from "../helpers/labels";
 import { useNavigate } from "react-router-dom";
+import { addValidationVote } from "../helpers/validation";
 
 
 function Movement(props) {
@@ -85,19 +86,17 @@ function Movement(props) {
     }
     validation.validation = valBird
     requests.sendValidation(data.station_id, data.mov_id, validation)
-    valBird.amount=2
-    let  newData = data
-    let latinName = valBird["latinName"]
-    newData["validation"] = {"summary" : {latinName : valBird}}
-    setData(newData)
+    setData((prev) => ({ ...prev, validation: addValidationVote(prev.validation, valBird) }))
 
     handleClick();
     
   }
 
   const sendValidationNone = () => {
-    let validation = {validation : {"latinName": "None", "germanName": ""}}
+    const valNone = {"latinName": "None", "germanName": ""}
+    let validation = {validation : valNone}
     requests.sendValidation(data.station_id, data.mov_id, validation)
+    setData((prev) => ({ ...prev, validation: addValidationVote(prev.validation, valNone) }))
     handleClick();
     
   }

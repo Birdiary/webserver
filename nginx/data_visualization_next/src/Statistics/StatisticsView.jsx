@@ -127,7 +127,39 @@ function StatisticsView(props) {
     : ((data.maxSpeciesByRange && data.maxSpeciesByRange[activeSpeciesRange]) || [])
 
   const envValue = (entry, key, unit) => (entry && numVal(entry[key]) ? `${entry[key].toFixed(1)} ${unit}` : "–")
-  const envSub = (entry) => (entry && entry.date ? String(entry.date).slice(0, 10) : dash.noEnvData)
+  // Station + date visible on the card itself (tooltips don't work on touch).
+  const envSub = (entry) => {
+    if (!entry || !entry.date) return dash.noEnvData
+    const day = String(entry.date).slice(0, 10)
+    return entry.station_name ? `${day} · ${entry.station_name}` : day
+  }
+  // Recent extreme readings per category, as listed by the old UI.
+  const renderEnvironmentColumn = (entries, heading, valueKey, unit) => {
+    const safeEntries = Array.isArray(entries) ? entries.slice().reverse() : []
+    return (
+      <div className="stats-env-col" key={heading}>
+        <h5>{heading}</h5>
+        {safeEntries.length > 0 ? (
+          <ul className="statistics-env-list">
+            {safeEntries.map((entry, index) => {
+              const measurement = entry && entry[valueKey] !== undefined ? entry[valueKey] : "-"
+              const formattedMeasurement = typeof measurement === "number" ? measurement.toFixed(1) : measurement
+              const dateText = entry && entry.date ? entry.date : ""
+              return (
+                <li key={`${heading}-${index}`}>
+                  <span className="statistics-env-value">{formattedMeasurement} {unit}</span><br />
+                  {dateText ? <span>{stat["measured"]} {dateText} {stat["time"]}</span> : ""}
+                  {entry && entry.station_name ? <div>{stat["measuredStation"]}<br /> {entry.station_name}</div> : ""}
+                </li>
+              )
+            })}
+          </ul>
+        ) : (
+          <span className="statistics-env-empty">{stat["envNoData"]}</span>
+        )}
+      </div>
+    )
+  }
   const envTip = (entry) => {
     if (!entry) return ""
     const station = entry.station_name ? `${entry.station_name} · ` : ""
@@ -411,6 +443,23 @@ function StatisticsView(props) {
                 {bird.movements.length > 0 ? <MovementCard language={props.language} movement={bird.movements}></MovementCard> : ""}
               </div>
             )}
+          </div>
+        </AccordionDetails>
+      </Accordion>
+    }
+
+    {hasEnv &&
+      <Accordion disableGutters className="stats-accordion">
+        <AccordionSummary expandIcon={<ExpandMoreIcon />}>
+          <span className="stats-acc-title">{dash.accEnvironment}</span>
+        </AccordionSummary>
+        <AccordionDetails>
+          <p className="stats-acc-intro">{stat[props.view]["env1"]} {data.sumEnvironment} {stat["env2"]} {stat["envRecentTitle"]}</p>
+          <div className="stats-env-grid">
+            {renderEnvironmentColumn(data.maxTemp, stat["maxTemp"], "temperature", "°C")}
+            {renderEnvironmentColumn(data.minTemp, stat["minTemp"], "temperature", "°C")}
+            {renderEnvironmentColumn(data.maxHum, stat["maxHum"], "humidity", "%")}
+            {renderEnvironmentColumn(data.minHum, stat["minHum"], "humidity", "%")}
           </div>
         </AccordionDetails>
       </Accordion>

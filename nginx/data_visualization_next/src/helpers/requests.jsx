@@ -101,10 +101,14 @@ function sendValdation(station_id, movement_id, validation){
 
 function searchForSpecies(station_id, species, numberOfMovements, date, options){
     var query = "?"
+    const validatedOnly = Boolean(options && options.validatedOnly)
 
     if (species){
-        species = species.replace(" ", "_")
-        query += "species=" + encodeURIComponent(species)
+        species = species.replace(/ /g, "_")
+        // validatedOnly: match what humans validated instead of the AI detections
+        query += (validatedOnly ? "validation=" : "species=") + encodeURIComponent(species)
+    } else if (validatedOnly){
+        query += "validated_birds=true"
     }
 
     if(numberOfMovements){

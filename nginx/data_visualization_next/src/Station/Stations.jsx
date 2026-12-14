@@ -3,7 +3,7 @@ import { useParams } from 'react-router-dom';
 import requests from "../helpers/requests";
 import ReactPlayer from 'react-player'
 import ApexChart from "./visualization/Chart"
-import { Grid, Tab, Box, Button, Skeleton, TextField, Autocomplete, Snackbar, Alert, Tabs, ButtonGroup, Typography, Tooltip, Chip } from "@mui/material";
+import { Grid, Tab, Box, Button, Skeleton, TextField, Autocomplete, Snackbar, Alert, Tabs, ButtonGroup, Typography, Tooltip, Chip, Checkbox, FormControlLabel } from "@mui/material";
 import Dialog from '@mui/material/Dialog';
 import DialogActions from '@mui/material/DialogActions';
 import DialogContent from '@mui/material/DialogContent';
@@ -31,6 +31,7 @@ import { useNavigate, Link } from 'react-router-dom';
 import { useAuth } from '../context/AuthContext';
 import MovementCard from "../Statistics/MovementCard";
 import "./stations.css";
+import { addValidationVote } from "../helpers/validation";
 
 const MOVEMENT_PAGE_SIZE = 30;
 
@@ -68,6 +69,7 @@ function StationView(props) {
   const [date, setDate] = useState(new Date(Date.now()))
   const [day, setDay] = useState(null)
   const [searchValue, setSearchValue] = useState("")
+  const [validatedOnly, setValidatedOnly] = useState(false)
   const navigate = useNavigate();
   const [counter, setCounter] = useState(null);
   const [snackbarOpen, setSnackbarOpen] = useState(false)
@@ -445,7 +447,7 @@ function StationView(props) {
     }
     setMovementSource('search');
     setMovementMeta((prev) => ({ ...prev, loading: true }));
-    requests.searchForSpecies(id, search, 30, searchDay)
+    requests.searchForSpecies(id, search, 30, searchDay, { validatedOnly })
       .then((res) => {
         setData((prev) => {
           const base = (prev && typeof prev === 'object') ? prev : {};
@@ -501,22 +503,28 @@ function StationView(props) {
     }
     validation.validation = valBird
     requests.sendValidation(data["measurements"]["movements"][value]["station_id"], data["measurements"]["movements"][value]["mov_id"], validation)
-    valBird.amount=2
-    let  newData = data
-    let latinName = valBird["latinName"]
-    newData["measurements"]["movements"][value]["validation"] = {"summary" : {latinName : valBird}}
-    console.log(newData)
-    setData(newData)
+    applyLocalValidation(value, valBird)
 
     handleClick();
 
   }
 
   const sendValidationNone = () => {
-    let validation = { validation: { "latinName": "None", "germanName": "" } }
+    const valNone = { "latinName": "None", "germanName": "" }
+    let validation = { validation: valNone }
     requests.sendValidation(data["measurements"]["movements"][value]["station_id"], data["measurements"]["movements"][value]["mov_id"], validation)
+    applyLocalValidation(value, valNone)
     handleClick();
 
+  }
+
+  // Show a just-sent validation right away (the server stores it asynchronously).
+  const applyLocalValidation = (index, entry) => {
+    setData((prev) => {
+      const movements = [...prev.measurements.movements]
+      movements[index] = { ...movements[index], validation: addValidationVote(movements[index].validation, entry) }
+      return { ...prev, measurements: { ...prev.measurements, movements } }
+    })
   }
 
 
@@ -558,6 +566,12 @@ function StationView(props) {
         <Button disabled={!data} onClick={() => searchForSpecies("")}> {language[props.language]["stations"]["search2"]}</Button>
       </Grid>
       <Grid size={{ lg: 3 }}>
+        <Tooltip title={stationCopy.validatedOnlyHint || language.en.stations.validatedOnlyHint}>
+          <FormControlLabel
+            control={<Checkbox checked={validatedOnly} onChange={(event) => setValidatedOnly(event.target.checked)} />}
+            label={stationCopy.validatedOnly || language.en.stations.validatedOnly}
+          />
+        </Tooltip>
       </Grid>
       <Grid size={{ lg: 2 }}>
       <Button variant="contained" component={Link} to={data.type == "exhibit" ? "/view/statistics" : "/view/statistics/" + id}>{language[props.language]["statistics"]["show"]}</Button>

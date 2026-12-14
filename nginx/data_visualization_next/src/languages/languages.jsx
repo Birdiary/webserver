@@ -296,6 +296,8 @@ const language = {
             today: "Today",
             search: "Species to search for",
             search2: "Search for birds",
+            validatedOnly: "Only human-validated birds",
+            validatedOnlyHint: "Searches the species people validated instead of the AI result. Without a species: all videos with at least one bird validation.",
             day: "Day to search for",
             notFound: "The station was not found, you will be redirected to the home screen in 5 seconds:",
             exhibitInfo: "Noticd: ",
@@ -343,7 +345,16 @@ const language = {
             noBirdDay: "No bird was captured on this day",
             count: "Count",
             validation: "Validation",
-            search: "Show species"
+            search: "Show species",
+            humanValidation: "Human validation",
+            noHumanValidation: "Not validated by a human yet.",
+            votes: "votes",
+            vote: "vote",
+            otherVotes: "Other validations",
+            differsFromAI: "Differs from the AI result",
+            matchesAI: "Agrees with the AI result",
+            noBirdValidated: "No bird",
+            humanLabel: "Human"
         },
         createStation: {
             title: "Create Station:",
@@ -803,6 +814,8 @@ const language = {
             today: "Heute",
             search: "Zu suchende Art",
             search2: "Durchsuche Vögel",
+            validatedOnly: "Nur menschlich validierte Vögel",
+            validatedOnlyHint: "Sucht nach der von Menschen validierten Art statt nach dem KI-Ergebnis. Ohne Art: alle Videos mit mindestens einer Vogel-Validierung.",
             day: "Zu suchender Tag",
             notFound: "Die Station wurde nicht gefunden, du wirst in 5 Sekunden auf die Home Seite geleitet",
             exhibitInfo: "Hinweis: ",
@@ -849,7 +862,16 @@ const language = {
             noBirdDay: "An diesem Tag wurde kein Vogel bestimmt",
             count: "Anzahl",
             validation: "Validierung", 
-            search: "Zeige Art"
+            search: "Zeige Art",
+            humanValidation: "Menschliche Validierung",
+            noHumanValidation: "Noch nicht von einem Menschen validiert.",
+            votes: "Stimmen",
+            vote: "Stimme",
+            otherVotes: "Weitere Validierungen",
+            differsFromAI: "Weicht vom KI-Ergebnis ab",
+            matchesAI: "Stimmt mit dem KI-Ergebnis überein",
+            noBirdValidated: "Kein Vogel",
+            humanLabel: "Mensch"
         },
         createStation: {
             title: "Erstelle eine Station:",
