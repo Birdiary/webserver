@@ -116,9 +116,10 @@ services:
     build: 
       context: ./rq-dashboard
       dockerfile: Dockerfile
-    # No auth: host-local only, reach it via `ssh -L 9181:localhost:9181 <server>`.
+    # No login of its own: reachable only because the university firewall limits port 9181
+    # to the university network. Do not open this port on a host outside that firewall.
     ports:
-      - "127.0.0.1:9181:9181"
+      - "9181:9181"
     environment: 
      - RQ_DASHBOARD_REDIS_URL=redis://redis:6379
     depends_on: 
