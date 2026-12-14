@@ -194,21 +194,74 @@ paths:
           required: true
           schema:
             type: string
+            pattern: '^[A-Za-z0-9-]{1,64}$'
       responses:
         '200':
-          description: OK
+          description: The customized image file
+        '400':
+          description: Invalid station id
+        '404':
+          description: Image not found (not built yet or already deleted)
     post:
       summary: Queue image customization
+      description: >-
+        Queues a Raspberry Pi image for an existing station, with its station id,
+        camera rotation, environment interval and Wi-Fi credentials written in.
+        The image is deleted again 60 minutes after it is finished.
+        Rate-limited in production (2 requests/minute per IP).
       operationId: post-image-id
       parameters:
         - name: id
           in: path
           required: true
+          description: Station id (letters, digits and dashes only).
           schema:
             type: string
+            pattern: '^[A-Za-z0-9-]{1,64}$'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [wlanCredentials]
+              properties:
+                wlanCredentials:
+                  type: object
+                  required: [SSID, password]
+                  properties:
+                    SSID:
+                      type: string
+                      description: AES-CBC encrypted, base64. Empty means a placeholder is written.
+                    password:
+                      type: string
+                      description: AES-CBC encrypted, base64. Empty means a placeholder is written.
+                rotation:
+                  type: integer
+                  default: 180
+                time:
+                  type: integer
+                  default: 2
+                  description: environmentTimeDeltaInMinutes
       responses:
-        '200':
-          description: OK
+        '201':
+          description: Job queued
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  status:
+                    type: string
+                    example: queued
+                  jobId:
+                    type: string
+        '400':
+          description: Invalid station id or missing wlanCredentials
+        '404':
+          description: Station not found
+        '429':
+          description: Too many requests
 
   /imageStatus/{id}:
     get:
@@ -220,9 +273,14 @@ paths:
           required: true
           schema:
             type: string
+            pattern: '^[A-Za-z0-9-]{1,64}$'
       responses:
         '200':
-          description: OK
+          description: Image ready
+        '400':
+          description: Invalid station id
+        '404':
+          description: Image not ready
 
   /feed/{station_id}:
     get:
@@ -80385,6 +80443,7 @@ paths:
         - /api/movement/{station_id}?validation=None  -> user validated as None
         - /api/movement/{station_id}?validation=Parus_major  -> user validated as Great Tit
         - /api/movement/{station_id}?has_validation=true&days=7  -> validated movements from last 7 days
+        - /api/movement/{station_id}?validated_birds=true  -> movements a user validated as a bird (not None/human)
         - /api/movement/{station_id}?from=2026-07-01&to=2026-07-07&movements=50  -> first 50 movements in date range
       operationId: get-movement-station_id
       parameters:
@@ -80409,6 +80468,12 @@ paths:
         - name: has_validation
           in: query
           description: 'When true, returns only movements that have been validated by users. (true/1/yes)'
+          schema:
+            type: string
+          example: 'true'
+        - name: validated_birds
+          in: query
+          description: 'When true, returns only movements with at least one user validation naming a bird species (excludes validations as None or human). (true/1/yes)'
           schema:
             type: string
           example: 'true'

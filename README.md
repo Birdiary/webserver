@@ -53,7 +53,7 @@ The platform is available at [http://localhost:8080](http://localhost:8080) and 
 ### Production environment with docker-compose
 
 This project has another docker-compose configuration for the deployment of a production build (file `docker-compose.yml`).
-This configuration has no `ui` container. Instead the webserver container creates a static production build with the command [`npm run build`](https://create-react-app.dev/docs/available-scripts/) using a [multi-stage docker file](https://docs.docker.com/develop/develop-images/multistage-build/) (file `nginx/data_visualization/Dockerfile`) which is then served through nginx.
+This configuration has no `ui` container. Instead the webserver container creates a static production build with the command [`npm run build`](https://vite.dev/guide/build) using a [multi-stage docker file](https://docs.docker.com/develop/develop-images/multistage-build/) (file `nginx/Dockerfile`, building `nginx/data_visualization_next`) which is then served through nginx.
 
 To start the platform with the production build:
 
@@ -90,6 +90,7 @@ The movement endpoint supports server-side filtering/pagination so the UI can av
 - `species=<latin_name>`: filter by species (UI uses `_` as space replacement). Matches **any** detection in the movement, not just the first.
 - `undetected=true`: filter for movements with no bird detected (detection latinName = "None")
 - `validation=<latin_name_or_None>`: filter by validated species name (for example `validation=None` or `validation=Parus_major`)
+- `validated_birds=true`: only movements with at least one user validation naming a bird species (excludes `None`/`human` validations)
 - `date=YYYY-MM-DD`: single-day filter
 - `days=<N>`: rolling date window including today (for example `days=2`)
 - `from=YYYY-MM-DD&to=YYYY-MM-DD`: explicit date range (inclusive by date)

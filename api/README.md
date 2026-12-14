@@ -33,6 +33,7 @@ Supported query parameters:
 - `species=<latin_name>`: species filter (`Parus_major` is accepted by replacing spaces with `_`). Matches **any** detection in the movement, not just the first.
 - `undetected=true`: filter for movements with no bird detected (detection latinName = "None")
 - `validation=<latin_name_or_None>`: filter by validated species name (for example `validation=None` or `validation=Parus_major`)
+- `validated_birds=true`: only movements with at least one user validation naming a bird species (excludes `None`/`human` validations)
 - `date=YYYY-MM-DD`: single-day filter
 - `days=<N>`: rolling window including today and the previous `N-1` days
 - `from=YYYY-MM-DD&to=YYYY-MM-DD`: explicit date range
@@ -105,7 +106,7 @@ Every station document has two additional fields:
 
 ## UI integration notes
 
-The UI request helper in `nginx/data_visualization/src/helpers/requests.js` supports passing extra movement search options to `searchForSpecies(...)`:
+The UI request helper in `nginx/data_visualization_next/src/helpers/requests.jsx` supports passing extra movement search options to `searchForSpecies(...)`:
 
 - `offset`
 - `days`

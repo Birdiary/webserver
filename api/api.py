@@ -28,6 +28,13 @@ import sentry_sdk
 from sentry_sdk.integrations.flask import FlaskIntegration
 import unicodedata
 import secrets
+import hashlib
+import tempfile
+import logging
+
+# Sentry's default LoggingIntegration turns logger.error/exception calls into Sentry events.
+logging.basicConfig(level=logging.INFO, format='%(asctime)s %(levelname)s %(name)s: %(message)s')
+logger = logging.getLogger('birdiary')
 import re
 from bson.objectid import ObjectId
 from werkzeug.security import generate_password_hash, check_password_hash
@@ -295,7 +302,8 @@ def seed_nightly_statistics():
     except Exception as e:
         print(f"[nightly] Failed to seed nightly statistics: {e}")
 
-app.config['SECRET_KEY'] = 'thisisasecret'
+# Not used for auth (sessions are DB tokens), but never ship a guessable default.
+app.config['SECRET_KEY'] = os.environ.get('SECRET_KEY') or secrets.token_hex(32)
 app.json.sort_keys = False  # keep insertion order in JSON responses (Flask >= 2.3)
 app.config['UPLOADED_IMAGES_DEST'] = 'uploads/disk/images'
 app.config['UPLOADED_AUDIOS_DEST'] = 'uploads/disk/audios'
@@ -991,8 +999,10 @@ def refreshStatisticsAndRangeCache(station_id, from_date, to_date):
 
 @enqueueable
 def deleteImage(id):
-    os.remove('./uploads/raspberry-pi-os' +id  +'.img')
-    os.remove('./uploads/raspberry-pi-os' +id  +'draft.img')
+    if not is_valid_station_id(id):
+        return
+    for path in pi_image_paths(id):
+        safe_remove_file(path)
 
 def safe_remove_file(path):
     """Remove a file, tolerating a missing file / other OS errors. Returns True if a file was actually removed."""
@@ -1172,107 +1182,117 @@ def deleteMovement(movement_id, station_id, retries=0):
 
     
 
+# Station ids are server-generated UUIDs; anything else must never reach a file path.
+STATION_ID_PATTERN = re.compile(r'^[A-Za-z0-9-]{1,64}$')
+MODIFY_IMAGE_MAX_ATTEMPTS = 3
+
+
+def is_valid_station_id(station_id):
+    return bool(station_id) and STATION_ID_PATTERN.match(station_id) is not None
+
+
+def pi_image_paths(id):
+    return ('./uploads/raspberry-pi-os' + id + 'draft.img',
+            './uploads/raspberry-pi-os' + id + '.img')
+
+
+def build_wpa_network_block(ssid, password):
+    """Return a wpa_supplicant network block.
+
+    Real credentials are written as hex SSID + precomputed PSK (what wpa_passphrase
+    does), so quotes or other special characters cannot break the config file.
+    Empty values fall back to editable placeholders, as before.
+    """
+    if ssid and password:
+        psk = hashlib.pbkdf2_hmac('sha1', password.encode(), ssid.encode(), 4096, 32).hex()
+        ssid_line = '\tssid={}'.format(ssid.encode().hex())
+        psk_line = '\tpsk={}'.format(psk)
+    else:
+        ssid_line = '\tssid="{}"'.format(ssid or "YourSSID")
+        psk_line = '\tpsk="{}"'.format(password or "YourPassword")
+    return '\n'.join(['\n', 'network={', ssid_line, psk_line, '\tkey_mgmt=WPA-PSK', '}'])
+
+
+def run_command(args):
+    """Run a command without a shell; raises CalledProcessError with output on failure."""
+    return subprocess.run(args, check=True, stdout=subprocess.PIPE,
+                          stderr=subprocess.STDOUT, text=True).stdout.strip()
+
+
 @enqueueable
 def modify_image(id, credentials, rotation, time, i):
+    if not is_valid_station_id(id):
+        logger.error("modify_image: refusing invalid station id %r", id)
+        return
     try:
-        SSID = decrypt(credentials["SSID"], SECURE_KEY, SECURE_IV)
-        password= decrypt(credentials["password"], SECURE_KEY, SECURE_IV)
-        SSID = remove_control_characters(SSID.decode().strip())
-        password = remove_control_characters(password.decode().strip())
-        SSID = SSID
-        password = password
-        if SSID == "":
-            SSID= "YourSSID"
-        if password == "":
-            pwd = "YourPassword"
-        config_lines = [
-        '\n',
-        'network={',
-        '\tssid="{}"'.format(SSID),
-        '\tpsk="{}"'.format(pwd),
-        '\tkey_mgmt=WPA-PSK',
-        '}'
-        ]
+        rotation = int(rotation)
+    except (TypeError, ValueError):
+        rotation = 180
+    try:
+        time_delta = int(time)
+    except (TypeError, ValueError):
+        time_delta = 2
 
-        config = '\n'.join(config_lines)
-        # Define the path to the original Raspberry Pi OS image
-        original_image_path = './uploads/pi.img'
+    SSID = remove_control_characters(decrypt(credentials["SSID"], SECURE_KEY, SECURE_IV).decode().strip())
+    password = remove_control_characters(decrypt(credentials["password"], SECURE_KEY, SECURE_IV).decode().strip())
+    config = build_wpa_network_block(SSID, password)
 
-        # Define the path to the copy of the original Raspberry Pi OS image
-        copy_image_path = './uploads/raspberry-pi-os' +id  +'draft.img'
-        finished_image_path = './uploads/raspberry-pi-os' +id  +'.img'
+    original_image_path = './uploads/pi.img'
+    copy_image_path, finished_image_path = pi_image_paths(id)
 
-        # Define the temporary directory where the image will be mounted
-        mount_dir = '/mnt/rpi'
+    # Own mount point and a free loop device per job, so parallel jobs do not collide.
+    mount_dir = tempfile.mkdtemp(prefix='rpi-')
+    loop_device = None
+    mounted = False
+    try:
+        shutil.copyfile(original_image_path, copy_image_path)
+        loop_device = run_command(['losetup', '--find', '--show', '--partscan', copy_image_path])
+        run_command(['mount', loop_device + 'p2', mount_dir])
+        mounted = True
 
-        if not os.path.exists(mount_dir):
-            subprocess.run( 'mkdir /mnt/rpi', check=True, stderr=subprocess.STDOUT, shell=True)
-        elif os.listdir(mount_dir):
-            shutil.rmtree(mount_dir)
-        
-        # Create a copy of the original image file
-        #subprocess.run( 'losetup -d /dev/loop3', check=True, stderr=subprocess.STDOUT, shell=True)
-  
-        subprocess.run( 'losetup -a', check=True, stderr=subprocess.STDOUT, shell=True)
-
-        command =  'cp '+  original_image_path + " "+ copy_image_path
-        subprocess.run(command, stderr=subprocess.STDOUT, check=True, shell=True)
-
-    
-        # Mount the copy of the image as a loop device
-
-        output=subprocess.run('losetup -P /dev/loop3 ' + copy_image_path, check=True, shell=True)
-        print(output, flush=True)
-        subprocess.run( 'ls -l /dev/loop*', check=True, stderr=subprocess.STDOUT, shell=True)
-
-        output= subprocess.run( 'mount /dev/loop3p2 '+ mount_dir ,stderr=subprocess.STDOUT, check=True, shell=True)
-
-
-        with open(mount_dir + '/home/pi/station/config.yaml') as file:
+        config_path = os.path.join(mount_dir, 'home/pi/station/config.yaml')
+        with open(config_path) as file:
             doc = yaml.safe_load(file)
-            rotation = 180
-            time = 2
-            try: 
-                rotation = int(rotation)
-            except: 
-                rotation = 180
-            try: 
-                time = int(time)
-            except: 
-                time = 2
-                
-            doc['station']['boxId'] = id
-            doc['station']['cameraRotation'] = rotation
-            doc['station']['environmentTimeDeltaInMinutes'] = time
-            print(doc, flush=True)
-
-        with open(mount_dir+ '/home/pi/station/config.yaml', 'w') as file:
+        doc['station']['boxId'] = id
+        doc['station']['cameraRotation'] = rotation
+        doc['station']['environmentTimeDeltaInMinutes'] = time_delta
+        with open(config_path, 'w') as file:
             yaml.dump(doc, file)
 
-
-
-        with open(mount_dir+ "/etc/wpa_supplicant/wpa_supplicant.conf", "a+") as wifi:
+        with open(os.path.join(mount_dir, 'etc/wpa_supplicant/wpa_supplicant.conf'), 'a+') as wifi:
             wifi.write(config)
-        # Unmount the filesystem and detach the loop device
-        subprocess.run([ 'umount '+mount_dir], check=True, stderr=subprocess.STDOUT, shell=True)
-        subprocess.run([ 'losetup -d /dev/loop3'], check=True, stderr=subprocess.STDOUT, shell=True)
-        command =  'cp '+  copy_image_path + " "+ finished_image_path
-        subprocess.run(command, stderr=subprocess.STDOUT, check=True, shell=True)
-        job = q.enqueue_in(timedelta(minutes=60), deleteImage, id)
-        return
-    except subprocess.CalledProcessError as e:
-        job = q2.enqueue(modify_image, id, credentials, rotation,time, i+1)
-        print('FAIL:\ncmd:{}\noutput:{}'.format(e.cmd, e.output), flush=True)
-        try:
-            subprocess.run('umount '+mount_dir, check=True, stderr=subprocess.STDOUT, shell=True)
-        except: 
-            print("not mounted")
-        if i> 1:
+
+        run_command(['umount', mount_dir])
+        mounted = False
+        run_command(['losetup', '-d', loop_device])
+        loop_device = None
+        # Atomic rename: /api/imageStatus never sees a half-written image.
+        os.replace(copy_image_path, finished_image_path)
+        q.enqueue_in(timedelta(minutes=60), deleteImage, id)
+    except (subprocess.CalledProcessError, OSError) as e:
+        output = getattr(e, 'output', '')
+        logger.error("modify_image attempt %d/%d for %s failed: %s %s",
+                     i + 1, MODIFY_IMAGE_MAX_ATTEMPTS, id, e, output or '')
+        if i + 1 < MODIFY_IMAGE_MAX_ATTEMPTS:
+            q2.enqueue(modify_image, id, credentials, rotation, time_delta, i + 1)
+        else:
+            logger.exception("modify_image gave up for %s", id)
+    finally:
+        if mounted:
             try:
-                subprocess.run('losetup -d /dev/loop3', check=True, stderr=subprocess.STDOUT, shell=True)
-            except:
-                print("not looped")
-        return
+                run_command(['umount', mount_dir])
+            except subprocess.CalledProcessError as e:
+                logger.warning("modify_image: umount %s failed: %s", mount_dir, e.output)
+        if loop_device:
+            try:
+                run_command(['losetup', '-d', loop_device])
+            except subprocess.CalledProcessError as e:
+                logger.warning("modify_image: losetup -d %s failed: %s", loop_device, e.output)
+        try:
+            os.rmdir(mount_dir)
+        except OSError:
+            pass
+        safe_remove_file(copy_image_path)
 
 @enqueueable
 def calculateStatistics():
@@ -1549,10 +1569,7 @@ def calculateStatistics():
                     objectToInsert = statistics["validatedBirds"][species]
                     objectToInsert["latinName"] = species
                     germanName = ""
-                    try:
-                        germanName = birdJSON[species]
-                    except:
-                        germanName = ""
+                    germanName = birdJSON.get(species, "")
                     objectToInsert["germanName"] = germanName
                     statistics["maxValidatedBirds"] = insertMax(statistics["maxValidatedBirds"], objectToInsert, "sum")
         statistics["maxValidatedBirds"] = list(filter(lambda i: i['sum'] != 0, statistics["maxValidatedBirds"]))
@@ -1610,11 +1627,7 @@ def calculateStatistics():
                 objectToInsert = statisticsALL["validatedBirds"][species]
                 objectToInsert["latinName"] = species
                 germanName = ""
-                try:
-                    germanName = birdJSON[species]
-                    
-                except:
-                    germanName = ""
+                germanName = birdJSON.get(species, "")
                 objectToInsert["germanName"] = germanName
                 statisticsALL["maxValidatedBirds"] = insertMax(statisticsALL["maxValidatedBirds"], objectToInsert, "sum")
     
@@ -1764,10 +1777,7 @@ def videoAnalysis(filename, movement_id, station_id, movement, frames=None):
     birds = []
     for key, value in output3.items():
         germanName = ""
-        try:
-            germanName = birdJSON[key]
-        except:
-            germanName = ""
+        germanName = birdJSON.get(key, "")
         birds.append({"latinName":key, "germanName": germanName, "score" : value})
     #print(birds)
 
@@ -1823,8 +1833,8 @@ def videoAnalysis(filename, movement_id, station_id, movement, frames=None):
             if station.get("mail", {}).get("notifcation"):
                     print(send_email)
                     #send_email(station["mail"]["adresses"][0], filename, str(host)+ "/api/uploads/videos/" + filename, birds, pwd, str(host) +"/view/station/" +station_id )
-        except:
-                print("mail to failed")
+        except Exception:
+                logger.exception("notification mail failed")
 
     if is_flagged and ADMIN_EMAILS:
         try:
@@ -1906,10 +1916,7 @@ def videoAnalysisImage(filenames, movement_id, station_id, movement):
                     output[key]=result[i][key]
             elif key!= "None":
                 threshold = 0.3
-                try:
-                    threshold = station["advancedSettings"]["detectionThreshold"]
-                except: 
-                    threshold = 0.3
+                threshold = (station.get("advancedSettings") or {}).get("detectionThreshold", 0.3)
                 if result[i][key] > threshold:
                     output[key]=result[i][key]
     #print(output)
@@ -1919,10 +1926,7 @@ def videoAnalysisImage(filenames, movement_id, station_id, movement):
     birds = []
     for key, value in output3.items():
         germanName = ""
-        try:
-            germanName = birdJSON[key]
-        except:
-            germanName = ""
+        germanName = birdJSON.get(key, "")
         birds.append({"latinName":key, "germanName": germanName, "score" : value})
     #print(birds)
 
@@ -1980,8 +1984,8 @@ def videoAnalysisImage(filenames, movement_id, station_id, movement):
             if station["mail"]["notifcation"]:
                     print(send_email)
                     #send_email(station["mail"]["adresses"][0], videofile, str(host)+ "/api/uploads/videos/" + videofile, birds, pwd, str(host) +"/view/station/" +station_id )
-        except:
-                print("mail to failed")
+        except Exception:
+                logger.exception("notification mail failed")
 
     if is_flagged and ADMIN_EMAILS:
         try:
@@ -2058,8 +2062,10 @@ def saveEnvironment(body, env_id, station_id):
                     id = [m for m in sensors if m['title'] in ['Humidity']][0]['_id']
                     dataValue.append({'sensor': id, 'value': body['humidity']})
             requestSensorValueSensebox = requests.post(urlSensorValueSensebox, json=dataValue, headers=headersSendSensorValue)
-    except:
+    except KeyError:
         print('Station has no sensebox_id')
+    except Exception:
+        logger.exception("Failed to forward environment data to openSenseMap")
 
     enqueue_matching_range_cache_refreshes(station_id, environmentClass.get("date"))
 
@@ -2577,7 +2583,7 @@ def get_environment(station_id: str):
     environments = []
     try:
         months = int(months)
-    except:
+    except (TypeError, ValueError):
         months = "all"
     if months=="all":
         for months in environment:
@@ -2646,8 +2652,10 @@ def add_movement(station_id: str):
         try:
             deleteMinutes = station["advancedSettings"]["deleteMinutes"]
             job = q.enqueue_in(timedelta(minutes=deleteMinutes), deleteMovement, mov_id, station_id)
-        except:
-            print("No deleteMinutes given")
+        except KeyError:
+            logger.warning("Station %s has no advancedSettings.deleteMinutes", station_id)
+        except Exception:
+            logger.exception("Failed to schedule deleteMovement for %s", mov_id)
 
 
     #print(movementList)
@@ -2715,8 +2723,10 @@ def add_movement_image(station_id: str):
         try: 
             deleteMinutes = station["advancedSettings"]["deleteMinutes"]
             job = q_priority.enqueue_in(timedelta(minutes=deleteMinutes), deleteMovement, mov_id, station_id)
-        except:
-            print("No deleteMinutes given")
+        except KeyError:
+            logger.warning("Station %s has no advancedSettings.deleteMinutes", station_id)
+        except Exception:
+            logger.exception("Failed to schedule deleteMovement for %s", mov_id)
 
 
     #print(movementList)
@@ -2777,6 +2787,7 @@ def search_Movements(station_id: str):
     undetected_raw = request.args.get('undetected')
     detection_first_raw = request.args.get('detection_first')
     has_validation_raw = request.args.get('has_validation')
+    validated_birds_raw = request.args.get('validated_birds')
     apikey = request.args.get('apikey')
 
     query = {}
@@ -2792,6 +2803,10 @@ def search_Movements(station_id: str):
     # Validation filter
     if has_validation_raw and has_validation_raw.lower() in ['true', '1', 'yes']:
         conditions.append({"validation": {"$exists": True}})
+
+    # Validated as an actual bird: at least one validation that is not "None" (no bird) or "human"
+    if validated_birds_raw and validated_birds_raw.lower() in ['true', '1', 'yes']:
+        conditions.append({"validation.validations": {"$elemMatch": {"latinName": {"$nin": ["None", "human"]}}}})
 
     # Validation species filter
     if validation:
@@ -3014,8 +3029,8 @@ def count():
                             count[date]["birds"].append({"latinName": latinName, "germanName" : germanName, "amount": detections["amount"]})
                     else:
                         count[date]= {"birds": [{"latinName": latinName, "germanName" : germanName, "amount": detections["amount"]}]}
-        except:
-           print("No count available")
+        except Exception:
+           logger.exception("Failed to build count")
     return count
 
 @app.route('/api/movement', methods=['GET'])
@@ -3442,15 +3457,21 @@ def runStatistics():
 
 @app.route('/api/image/<id>', methods=['GET', 'POST'])
 def get_image(id):
+    if not is_valid_station_id(id):
+        return "Invalid station id", 400
     if request.method=="POST":
-        body = request.get_json()
-        wlanCredentials = body['wlanCredentials']
-        rotation = body['rotation']
-        time = body["time"]
+        if stations.find_one({"station_id": id}, {'_id': True}) is None:
+            return "Station not found", 404
+        body = request.get_json(silent=True) or {}
+        wlanCredentials = body.get('wlanCredentials')
+        if not isinstance(wlanCredentials, dict) or 'SSID' not in wlanCredentials or 'password' not in wlanCredentials:
+            return "wlanCredentials with SSID and password required", 400
+        rotation = body.get('rotation', 180)
+        time = body.get("time", 2)
         job = q2.enqueue(modify_image, id, wlanCredentials, rotation, time, 0)
-        return 201
+        return jsonify({"status": "queued", "jobId": job.get_id()}), 201
     else:
-        path = './uploads/raspberry-pi-os' +id  +'.img'
+        path = pi_image_paths(id)[1]
         if not os.path.exists(path):
             print("Path of the file is Invalid")
             return "Image not found", 404
@@ -3466,7 +3487,9 @@ def get_dafault_image():
 
 @app.route('/api/imageStatus/<id>', methods=['GET'])
 def get_imageStatus(id):
-    path = './uploads/raspberry-pi-os' +id  +'.img'
+    if not is_valid_station_id(id):
+        return "Invalid station id", 400
+    path = pi_image_paths(id)[1]
     if not os.path.exists(path) or os.path.getsize(path) < 5905580032:
         print("Path of the file is Invalid")
         return "Image not found", 404

@@ -21,7 +21,6 @@ services:
       - redis
     volumes:
       - ./data/uploads:/usr/src/app/uploads
-    privileged: true
 
 
 
@@ -62,7 +61,6 @@ services:
     depends_on:
       - redis
       - api
-    privileged: true
 
   worker2:
     image: api
@@ -74,7 +72,6 @@ services:
     depends_on:
       - redis
       - api
-    privileged: true
 
   worker3:
     image: api
@@ -86,6 +83,8 @@ services:
     depends_on:
       - redis
       - api
+    # Only this worker drains the "image" queue, which needs loop devices + mount for
+    # modify_image (Pi image customization). Keep privileged off everywhere else.
     privileged: true
 
   worker4:
@@ -98,7 +97,6 @@ services:
     depends_on:
       - redis
       - api
-    privileged: true
 
   worker5:
     image: api
@@ -110,7 +108,6 @@ services:
     depends_on:
       - redis
       - api
-    privileged: true
 
   rq-dashboard:
     build: 
@@ -127,6 +124,12 @@ services:
 
   redis:
     image: redis:7.4-alpine
+    restart: unless-stopped
+    # AOF persistence: queued and scheduled jobs (e.g. deleteMovement, nightly
+    # statistics) survive a restart instead of being silently dropped.
+    command: redis-server --appendonly yes
+    volumes:
+      - ./data/redis:/data
 
 
   certbot:
