@@ -54,7 +54,7 @@ Uses raw pymongo (not an ODM). Collections are created dynamically per station: 
 Create React App (React 17, MUI 5, react-router v6). Homepage base path is `/view` (see `package.json` `homepage`), so all routes are under `/view/...` — routes declared in [nginx/data_visualization/src/App.js](nginx/data_visualization/src/App.js). All API calls go through [helpers/requests.js](nginx/data_visualization/src/helpers/requests.js) (axios, Bearer-token auth headers). Bilingual (de/en) via [src/languages/languages.js](nginx/data_visualization/src/languages/languages.js).
 
 ### nginx routing
-`dev.conf` and `prod.conf` in `nginx/`. Prod terminates TLS, redirects HTTP→HTTPS, serves localized landing pages (`/`, `/de`, `/en`) from `nginx/templates/`, mounts the React dashboard at `/view`, and proxies `/api` + `/static` to Flask. Note: prod compose references `nginx/Dockerfile` but only `nginx/Dockerfile.dev` exists in-repo — confirm/create the prod Dockerfile before a prod build.
+`dev.conf` and `prod.conf` in `nginx/`. Prod terminates TLS, redirects HTTP→HTTPS, serves localized landing pages (`/`, `/de`, `/en`) from `nginx/templates/`, mounts the React dashboard at `/view`, and proxies `/api` + `/static` to Flask. Prod builds from `nginx/Dockerfile` (multi-stage: React build + `nginx:stable-alpine`), dev from `nginx/Dockerfile.dev`. Never pin an old nginx version — the university CERT scans the public server and flags outdated nginx.
 
 ### Auth
 Cookie/Bearer-token auth with `werkzeug.security` password hashing; user + admin endpoints (`/api/register`, `/api/login`, `/api/me`, `/api/admin/*`) live at the bottom of api.py. Station ingestion endpoints are gated by `API_KEY`.

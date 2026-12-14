@@ -1,4 +1,4 @@
-FROM nginx:1.15.8-alpine
+FROM nginx:stable-alpine
 
 COPY ./templates/en ./usr/share/nginx/html
 COPY ./templates/en ./usr/share/nginx/html/en
