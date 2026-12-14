@@ -87,7 +87,9 @@ The movement endpoint supports server-side filtering/pagination so the UI can av
 
 - `movements=<N>`: limit number of returned movements
 - `offset=<N>`: skip first N matching movements
-- `species=<latin_name>`: filter by species (UI uses `_` as space replacement)
+- `species=<latin_name>`: filter by species (UI uses `_` as space replacement). Matches **any** detection in the movement, not just the first.
+- `undetected=true`: filter for movements with no bird detected (detection latinName = "None")
+- `validation=<latin_name_or_None>`: filter by validated species name (for example `validation=None` or `validation=Parus_major`)
 - `date=YYYY-MM-DD`: single-day filter
 - `days=<N>`: rolling date window including today (for example `days=2`)
 - `from=YYYY-MM-DD&to=YYYY-MM-DD`: explicit date range (inclusive by date)
@@ -103,6 +105,9 @@ Examples:
 - `/api/movement/<station_id>?movements=50&offset=100`
 - `/api/movement/<station_id>?species=Parus_major&days=7&movements=30`
 - `/api/movement/<station_id>?from=2026-07-01&to=2026-07-07&movements=100`
+- `/api/movement/<station_id>?from=2026-07-01&undetected=true` — all undetected birds since July 1
+- `/api/movement/<station_id>?validation=None&days=7` — movements validated as "None" in the last 7 days
+- `/api/movement/<station_id>?validation=Parus_major` — movements validated as Great Tit
 
 For paged station loading, `GET /api/station/<station_id>` also supports:
 
@@ -110,6 +115,21 @@ For paged station loading, `GET /api/station/<station_id>` also supports:
 - `movementsOffset=<N>`
 
 and returns `movementsMeta` (`limit`, `offset`, `returned`, `total`, `hasMore`) used by the UI "load more" workflow.
+
+### Content moderation (NSFW filtering)
+
+Uploaded videos/images are scored for NSFW content with a local model (`opennsfw2`, no network calls at runtime) as part of the existing `videoAnalysis`/`videoAnalysisImage` background jobs — no new queue required. A movement whose highest-scoring sampled frame is at or above `NSFW_REVIEW_THRESHOLD` is set to `moderation.status = "pending_review"` and hidden from all public read endpoints (`GET /api/station/<id>`, `GET /api/movement/<id>`, `GET /api/movement/<id>/<mov_id>`, `GET /api/movement`) until an admin reviews it; admins, the station owner, and requests authenticated with the station's or global API key still see it. Admins configured via `ADMIN_EMAILS` get an email alert when something is flagged.
+
+Any viewer can also report a movement manually: `POST /api/movement/<station_id>/<movement_id>/report` — this sets the same `pending_review` status regardless of the automatic score, as a catch-all for content the model doesn't recognize (e.g. violence).
+
+Admin review:
+
+- `GET /api/admin/moderation` — list all movements currently `pending_review`, across all stations.
+- `POST /api/admin/moderation/<station_id>/<movement_id>` with body `{"decision": "approved"|"rejected"}` — `approved` clears the movement back to normal visibility, `rejected` keeps it permanently hidden from public endpoints (the file itself is not deleted).
+
+Configure in `server.env`:
+
+- `NSFW_REVIEW_THRESHOLD=0.9` (default) — frame NSFW probability (0-1) at or above which a movement is auto-flagged.
 
 ## How to Contribute
 Thank you for considering contributing to Birdiary. Birdiary is an open source project, and we love to receive contributions from our community — you!

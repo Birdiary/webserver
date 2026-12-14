@@ -4,7 +4,8 @@ from pymongo import MongoClient
 import json
 from flask_uploads import configure_uploads, IMAGES, UploadSet, AUDIO, ALL
 from scripts.classify_birds import classify
-from scripts.email_service import send_email, send_password_reset_email, send_email_verification_email
+from scripts.moderate_content import nsfw_scores
+from scripts.email_service import send_email, send_password_reset_email, send_email_verification_email, send_moderation_alert_email
 from sys import modules
 from os.path import basename, splitext
 from datetime import datetime, timedelta, date
@@ -150,6 +151,85 @@ def insertMin(items, entry, key, limit=ENV_EXTREMES_LIMIT):
         filtered.sort(key=lambda candidate: candidate.get(key, float('inf')))
         return filtered[:limit]
 
+
+# Time-bucketed environment extremes: for each timeframe we keep the single
+# warmest/coldest (temperature) and most humid/driest (humidity) reading, each
+# with its date and (for the global doc) originating station.
+ENV_EXTREME_BUCKETS = ("today", "week", "month", "all")
+
+
+def empty_env_extremes():
+        return {
+                bucket: {"warmest": None, "coldest": None, "wettest": None, "driest": None}
+                for bucket in ENV_EXTREME_BUCKETS
+        }
+
+
+def env_extreme_buckets(measurement_date, now):
+        buckets = ["all"]
+        parsed = parse_datetime_value(measurement_date)
+        if parsed:
+                try:
+                        delta_days = (now.date() - parsed.date()).days
+                except Exception:
+                        delta_days = None
+                if delta_days is not None and delta_days >= 0:
+                        if delta_days == 0:
+                                buckets.append("today")
+                        if delta_days < 7:
+                                buckets.append("week")
+                        if delta_days < 30:
+                                buckets.append("month")
+        return buckets
+
+
+RANGE_SPECIES_REF_LIMIT = min(MAX_MOVEMENT_REFERENCES, 6)
+
+
+def add_species_to_bucket(bucket_dict, latin_name, german_name, ref, unique_station=False):
+        entry = bucket_dict.setdefault(
+                latin_name,
+                {"latinName": latin_name, "germanName": german_name, "amount": 0, "movements": []}
+        )
+        entry["amount"] = entry["amount"] + 1
+        if unique_station:
+                entry["movements"] = append_recent_unique_station(entry.get("movements"), ref, RANGE_SPECIES_REF_LIMIT)
+        else:
+                entry["movements"] = append_recent(entry.get("movements"), ref, RANGE_SPECIES_REF_LIMIT)
+
+
+def finalize_species_by_range(all_by_range):
+        result = {}
+        for bucket in ("today", "week", "month"):
+                top = [{"amount": 0}, {"amount": 0}, {"amount": 0}, {"amount": 0}, {"amount": 0}]
+                for species in all_by_range.get(bucket, {}):
+                        if top[0]["amount"] < all_by_range[bucket][species]["amount"]:
+                                top = insertMax(top, all_by_range[bucket][species], "amount")
+                result[bucket] = list(filter(lambda i: i.get("amount", 0) != 0, top))
+        return result
+
+
+def update_env_extremes(extremes, entry, value_key, now):
+        if not extremes or not entry or value_key not in entry:
+                return
+        value = entry.get(value_key)
+        if value is None:
+                return
+        if value_key == "temperature":
+                high_key, low_key = "warmest", "coldest"
+        else:
+                high_key, low_key = "wettest", "driest"
+        for bucket in env_extreme_buckets(entry.get("date"), now):
+                slot = extremes.get(bucket)
+                if slot is None:
+                        continue
+                current_high = slot.get(high_key)
+                if current_high is None or value > current_high.get(value_key, float('-inf')):
+                        slot[high_key] = entry.copy()
+                current_low = slot.get(low_key)
+                if current_low is None or value < current_low.get(value_key, float('inf')):
+                        slot[low_key] = entry.copy()
+
 birdJSON = {}
     
 #read csv file
@@ -179,6 +259,8 @@ ADMIN_EMAILS = set(
     for email in os.getenv('ADMIN_EMAILS', '').split(',')
     if email.strip()
 )
+NSFW_REVIEW_THRESHOLD = float(os.getenv('NSFW_REVIEW_THRESHOLD', '0.9'))
+MODERATION_HIDDEN_STATUSES = ("pending_review", "rejected")
 
 
 app = Flask(__name__)
@@ -370,6 +452,26 @@ def is_admin_user(user):
     if user.get("isAdmin"):
         return True
     return is_admin_email(user.get("email"))
+
+
+def can_view_flagged_movements(station, user, apikey):
+    station_key = ensure_station_key(station) if station else None
+    return bool(
+        API_KEY == apikey
+        or (station_key and station_key == apikey)
+        or is_station_owner(station, user)
+        or is_admin_user(user)
+    )
+
+
+def moderation_visibility_filter(station, user, apikey):
+    if can_view_flagged_movements(station, user, apikey):
+        return {}
+    return {"moderation.status": {"$nin": list(MODERATION_HIDDEN_STATUSES)}}
+
+
+def is_movement_hidden(movement):
+    return (movement.get("moderation") or {}).get("status") in MODERATION_HIDDEN_STATUSES
 
 
 def require_admin_user():
@@ -662,11 +764,14 @@ def create_statistics_payload(station_id, name):
     payload["minTemp"] = []
     payload["maxHum"] = []
     payload["minHum"] = []
+    payload["envExtremes"] = empty_env_extremes()
     payload["specialBirds"] = dict()
     payload["sumEnvironment"] = 0
     payload["sumTemperature"] = 0
     payload["sumHumidity"] = 0
     payload["maxSpecies"] = [{"amount": 0}, {"amount": 0}, {"amount": 0}, {"amount": 0}, {"amount": 0}]
+    payload["maxSpeciesByRange"] = {"today": [], "week": [], "month": []}
+    payload["allByRange"] = {"today": dict(), "week": dict(), "month": dict()}
     payload["maxValidatedBirds"] = [{"sum": 0}, {"sum": 0}, {"sum": 0}, {"sum": 0}, {"sum": 0}]
     payload["all"] = dict()
     payload["numberOfDetections"] = 0
@@ -864,6 +969,9 @@ def finalize_statistics_payload(statistics):
     if statistics["sumEnvironment"] > 0:
         statistics["averageTemp"] = statistics["sumTemperature"] / statistics["sumEnvironment"]
         statistics["averageHum"] = statistics["sumHumidity"] / statistics["sumEnvironment"]
+
+    statistics["maxSpeciesByRange"] = finalize_species_by_range(statistics.get("allByRange", {}))
+    statistics.pop("allByRange", None)
 
     statistics["perDay"] = per_day_total
     statistics["validatedBirds"] = validated_total
@@ -1182,6 +1290,7 @@ def calculateStatistics():
     ))
 
     statisticsALL = create_statistics_payload("all", "all")
+    compute_now = datetime.utcnow()
 
     for station in stationsList:
         station_id = station["station_id"]
@@ -1306,6 +1415,20 @@ def calculateStatistics():
                     MAX_MOVEMENT_REFERENCES
                 )
 
+                # Time-bucketed species rankings (today / this week / this month).
+                for movement_bucket in env_extreme_buckets(movement["start_date"], compute_now):
+                    if movement_bucket == "all":
+                        continue
+                    add_species_to_bucket(
+                        statistics["allByRange"][movement_bucket], latinName, germanName,
+                        build_movement_reference(movement, station_id, include_score=True)
+                    )
+                    add_species_to_bucket(
+                        statisticsALL["allByRange"][movement_bucket], latinName, germanName,
+                        build_movement_reference(movement, station_id, station.get("name"), include_score=True),
+                        unique_station=True
+                    )
+
                 if latinName in BIRDS_OF_INTEREST and detection_score > 0.8:
                     station_special_entry = statistics["specialBirds"].setdefault(
                         latinName,
@@ -1365,12 +1488,14 @@ def calculateStatistics():
                     station_temp_entry = {"temperature": temperature, "date": measurement_date}
                     statistics["maxTemp"] = insertMax(statistics["maxTemp"], station_temp_entry.copy(), "temperature")
                     statistics["minTemp"] = insertMin(statistics["minTemp"], station_temp_entry.copy(), "temperature")
+                    update_env_extremes(statistics["envExtremes"], station_temp_entry, "temperature", compute_now)
 
                     global_temp_entry = station_temp_entry.copy()
                     global_temp_entry["station_id"] = station_id
                     global_temp_entry["station_name"] = station["name"]
                     statisticsALL["maxTemp"] = insertMax(statisticsALL["maxTemp"], global_temp_entry.copy(), "temperature")
                     statisticsALL["minTemp"] = insertMin(statisticsALL["minTemp"], global_temp_entry.copy(), "temperature")
+                    update_env_extremes(statisticsALL["envExtremes"], global_temp_entry, "temperature", compute_now)
                 elif temperature is not None and -30 < temperature < 60:
                     station_temp_entry = {"temperature": temperature, "date": measurement_date}
                     statistics["minTemp"] = insertMin(statistics["minTemp"], station_temp_entry.copy(), "temperature")
@@ -1383,12 +1508,14 @@ def calculateStatistics():
                     station_hum_entry = {"humidity": humidity, "date": measurement_date}
                     statistics["maxHum"] = insertMax(statistics["maxHum"], station_hum_entry.copy(), "humidity")
                     statistics["minHum"] = insertMin(statistics["minHum"], station_hum_entry.copy(), "humidity")
+                    update_env_extremes(statistics["envExtremes"], station_hum_entry, "humidity", compute_now)
 
                     global_hum_entry = station_hum_entry.copy()
                     global_hum_entry["station_id"] = station_id
                     global_hum_entry["station_name"] = station["name"]
                     statisticsALL["maxHum"] = insertMax(statisticsALL["maxHum"], global_hum_entry.copy(), "humidity")
                     statisticsALL["minHum"] = insertMin(statisticsALL["minHum"], global_hum_entry.copy(), "humidity")
+                    update_env_extremes(statisticsALL["envExtremes"], global_hum_entry, "humidity", compute_now)
 
         for day in statistics["perDay"]:
                 if statistics["maxDay"][0]["sum"] < statistics["perDay"][day]["sum"]:
@@ -1440,6 +1567,9 @@ def calculateStatistics():
         if statistics["sumEnvironment"] > 0:
             statistics["averageTemp"] = statistics["sumTemperature"] / statistics["sumEnvironment"]
             statistics["averageHum"] = statistics["sumHumidity"] / statistics["sumEnvironment"]
+
+        statistics["maxSpeciesByRange"] = finalize_species_by_range(statistics["allByRange"])
+        del statistics["allByRange"]
 
         #Remove perDay and validated Birds statistic to keep object small and they are not necessary for the current view
         statistics["perDay"] = len(statistics["perDay"])
@@ -1545,6 +1675,9 @@ def calculateStatistics():
     statisticsALL["activeStations_total"] = len(stationsList)
     # --- End active station counts ---
 
+    statisticsALL["maxSpeciesByRange"] = finalize_species_by_range(statisticsALL["allByRange"])
+    del statisticsALL["allByRange"]
+
     statisticsALL["createdAt"] = datetime.utcnow()
     statisticsALL["lastFullUpdate"] = datetime.utcnow()
     db["statistics"].replace_one({"station_id": "all"}, statisticsALL, True)
@@ -1583,6 +1716,7 @@ def videoAnalysis(filename, movement_id, station_id, movement, frames=None):
         print(f"videoAnalysis: station {station_id} not found")
     #print(total_frames)
     result=[]
+    frames_for_moderation = []
     if frames:
         frame_numbers = sorted({fno for fno in frames if 0 <= fno < total_frames})
     else:
@@ -1595,6 +1729,7 @@ def videoAnalysis(filename, movement_id, station_id, movement, frames=None):
         cap.set(cv2.CAP_PROP_POS_FRAMES, fno)
         _, image = cap.read()
         result.append(classify(image))
+        frames_for_moderation.append(image)
         # read next frame
     output = {}
     for i in range(len(result)): 
@@ -1620,10 +1755,26 @@ def videoAnalysis(filename, movement_id, station_id, movement, frames=None):
         birds.append({"latinName":key, "germanName": germanName, "score" : value})
     #print(birds)
 
+    try:
+        moderation_scores = nsfw_scores(frames_for_moderation)
+    except Exception as e:
+        print(f"NSFW moderation failed: {e}", flush=True)
+        moderation_scores = []
+    max_nsfw_score = max(moderation_scores) if moderation_scores else 0.0
+    is_flagged = max_nsfw_score >= NSFW_REVIEW_THRESHOLD
+
     newMovement= dict()
 
     newMovement["detections"] = birds
     newMovement["video"] = str(host)+ "/api/uploads/videos/" + filename
+    newMovement["moderation"] = {
+        "status": "pending_review" if is_flagged else "clear",
+        "nsfwScore": max_nsfw_score,
+        "flaggedAt": datetime.utcnow() if is_flagged else None,
+        "reviewedAt": None,
+        "reviewedBy": None,
+        "reportedBy": None,
+    }
 
     count = station.get("count", {})
     newCount = dict(count)
@@ -1657,7 +1808,17 @@ def videoAnalysis(filename, movement_id, station_id, movement, frames=None):
                     print(send_email)
                     #send_email(station["mail"]["adresses"][0], filename, str(host)+ "/api/uploads/videos/" + filename, birds, pwd, str(host) +"/view/station/" +station_id )
         except:
-                print("mail to failed") 
+                print("mail to failed")
+
+    if is_flagged and ADMIN_EMAILS:
+        try:
+            review_url = f"{host}/view/admin/moderation"
+            send_moderation_alert_email(
+                list(ADMIN_EMAILS), station_id, movement_id, max_nsfw_score,
+                newMovement["video"], review_url, pwd
+            )
+        except Exception as e:
+            print(f"moderation alert email failed: {e}", flush=True)
 
     db["movements_"+station_id].update_one({"mov_id": movement_id}, {'$set': newMovement})
     completeMovement = db["movements_"+station_id].find_one({"mov_id": movement_id}, {'_id' : False})
@@ -1715,9 +1876,11 @@ def videoAnalysisImage(filenames, movement_id, station_id, movement):
     station = stations.find_one({"station_id":station_id})
     #print(total_frames)
     result=[]
+    frames_for_moderation = []
     for files in filenames:
         image_array = cv2.imread('uploads/disk/images/' + files)
         result.append(classify(image_array))
+        frames_for_moderation.append(image_array)
         # read next frame
     output = {}
     for i in range(len(result)): 
@@ -1747,9 +1910,25 @@ def videoAnalysisImage(filenames, movement_id, station_id, movement):
         birds.append({"latinName":key, "germanName": germanName, "score" : value})
     #print(birds)
 
+    try:
+        moderation_scores = nsfw_scores(frames_for_moderation)
+    except Exception as e:
+        print(f"NSFW moderation failed: {e}", flush=True)
+        moderation_scores = []
+    max_nsfw_score = max(moderation_scores) if moderation_scores else 0.0
+    is_flagged = max_nsfw_score >= NSFW_REVIEW_THRESHOLD
+
     newMovement= dict()
 
     newMovement["detections"] = birds
+    newMovement["moderation"] = {
+        "status": "pending_review" if is_flagged else "clear",
+        "nsfwScore": max_nsfw_score,
+        "flaggedAt": datetime.utcnow() if is_flagged else None,
+        "reviewedAt": None,
+        "reviewedBy": None,
+        "reportedBy": None,
+    }
 
 
     videofile= "uploads/disk/videos/" + station_id + movement_id + ".mp4"
@@ -1786,7 +1965,17 @@ def videoAnalysisImage(filenames, movement_id, station_id, movement):
                     print(send_email)
                     #send_email(station["mail"]["adresses"][0], videofile, str(host)+ "/api/uploads/videos/" + videofile, birds, pwd, str(host) +"/view/station/" +station_id )
         except:
-                print("mail to failed") 
+                print("mail to failed")
+
+    if is_flagged and ADMIN_EMAILS:
+        try:
+            review_url = f"{host}/view/admin/moderation"
+            send_moderation_alert_email(
+                list(ADMIN_EMAILS), station_id, movement_id, max_nsfw_score,
+                newMovement["video"], review_url, pwd
+            )
+        except Exception as e:
+            print(f"moderation alert email failed: {e}", flush=True)
 
     db["movements_"+station_id].update_one({"mov_id": movement_id}, {'$set': newMovement})
     completeMovement = db["movements_"+station_id].find_one({"mov_id": movement_id}, {'_id' : False})
@@ -2206,7 +2395,8 @@ def station(station_id: str):
             response_station.pop("mail", None)
             response_station.pop("key", None)
         movements_collection = db["movements_" + station_id]
-        movements_cursor = movements_collection.find({}, {'_id' : False}).sort("start_date",-1)
+        visibility_filter = {} if (has_api_access or is_owner or is_admin) else {"moderation.status": {"$nin": list(MODERATION_HIDDEN_STATUSES)}}
+        movements_cursor = movements_collection.find(visibility_filter, {'_id' : False}).sort("start_date",-1)
         if movement_offset > 0:
             movements_cursor = movements_cursor.skip(movement_offset)
         if movement_limit > 0:
@@ -2214,7 +2404,7 @@ def station(station_id: str):
         movements = list(movements_cursor)
         movements_meta = None
         if movement_limit > 0 or movement_offset > 0:
-            total_movements = movements_collection.count_documents({})
+            total_movements = movements_collection.count_documents(visibility_filter)
             movements_meta = {
                 "limit": movement_limit,
                 "offset": movement_offset,
@@ -2405,6 +2595,14 @@ def add_movement(station_id: str):
     movementsClass["end_date"] = body['end_date']
     movementsClass["weight"] = body['weight']
     movementsClass["detections"] = []
+    movementsClass["moderation"] = {
+        "status": "clear",
+        "nsfwScore": None,
+        "flaggedAt": None,
+        "reviewedAt": None,
+        "reviewedBy": None,
+        "reportedBy": None,
+    }
     name = "audio_" +str(datetime.now()).replace(" ", "") + "."
     audio = request.files[body['audio']]
     filename = audios.save(audio, name = name)
@@ -2464,6 +2662,14 @@ def add_movement_image(station_id: str):
     movementsClass["end_date"] = body['end_date']
     movementsClass["weight"] = body['weight']
     movementsClass["detections"] = []
+    movementsClass["moderation"] = {
+        "status": "clear",
+        "nsfwScore": None,
+        "flaggedAt": None,
+        "reviewedAt": None,
+        "reviewedBy": None,
+        "reportedBy": None,
+    }
     name = "audio_" +str(datetime.now()).replace(" ", "") + "."
     audio = request.files[body['audio']]
     filename = audios.save(audio, name = name)
@@ -2532,6 +2738,11 @@ def handle_movement(station_id: str, movement_id: str):
     if not movements:
         return "not found", 404
     movement = movements[0]
+    if is_movement_hidden(movement):
+        apikey = request.args.get("apikey")
+        user = get_authenticated_user()
+        if not can_view_flagged_movements(station, user, apikey):
+            return "not found", 404
     return jsonify(movement)
 
 @app.route('/api/movement/<station_id>', methods=['GET'])
@@ -2539,21 +2750,53 @@ def search_Movements(station_id: str):
     if stations.find_one({"station_id": station_id}, {'_id': False}) is None:
         return "Station not found", 404
     species = request.args.get('species')
+    validation = request.args.get('validation')
     date = request.args.get('date')
     numberOfMovements = request.args.get('movements')
     offset_raw = request.args.get('offset', 0)
     days_raw = request.args.get('days')
     from_raw = request.args.get('from')
     to_raw = request.args.get('to')
+    undetected_raw = request.args.get('undetected')
+    detection_first_raw = request.args.get('detection_first')
+    has_validation_raw = request.args.get('has_validation')
+    apikey = request.args.get('apikey')
 
     query = {}
     conditions = []
     print(species, flush=True)
 
-    if species:
+    station = stations.find_one({"station_id": station_id}, {'_id': False})
+    auth_user = get_authenticated_user()
+    visibility_filter = moderation_visibility_filter(station, auth_user, apikey)
+    if visibility_filter:
+        conditions.append(visibility_filter)
+
+    # Validation filter
+    if has_validation_raw and has_validation_raw.lower() in ['true', '1', 'yes']:
+        conditions.append({"validation": {"$exists": True}})
+
+    # Validation species filter
+    if validation:
+        validation = validation.replace("_", " ")
+        conditions.append({"validation.validations": {"$elemMatch": {"latinName": validation}}})
+
+    # Species filter
+    if undetected_raw and undetected_raw.lower() in ['true', '1', 'yes']:
+        # Filter for undetected birds (detections[0].latinName == "None")
+        if detection_first_raw and detection_first_raw.lower() in ['true', '1', 'yes']:
+            conditions.append({"detections.0.latinName": "None"})
+        else:
+            conditions.append({"detections": {"$elemMatch": {"latinName": {"$in": ["None"]}}}})
+    elif species:
         species = species.replace("_", " ")
         print(species, flush=True)
-        conditions.append({"detections": {"$elemMatch": {"latinName": {"$in": [species]}}}})
+        if detection_first_raw and detection_first_raw.lower() in ['true', '1', 'yes']:
+            # Only match if first detection has this species
+            conditions.append({"detections.0.latinName": species})
+        else:
+            # Match any detection in the array
+            conditions.append({"detections": {"$elemMatch": {"latinName": {"$in": [species]}}}})
 
     range_start = None
     range_end_exclusive = None
@@ -2627,6 +2870,39 @@ def search_Movements(station_id: str):
 
     movements = list(cursor)
     return jsonify(movements), 200
+
+@app.route('/api/movement/<station_id>/<movement_id>/report', methods=['POST'])
+def report_movement(station_id: str, movement_id: str):
+    movement_docs = list(db["movements_" + station_id].find({"mov_id": movement_id}, {'_id': False}))
+    if not movement_docs:
+        return "not found", 404
+    movement = movement_docs[0]
+    current_status = (movement.get("moderation") or {}).get("status")
+    if current_status in MODERATION_HIDDEN_STATUSES:
+        return jsonify({"message": "Already flagged.", "status": current_status}), 200
+
+    user = get_authenticated_user()
+    reporter = user.get("email") if user else "anonymous"
+    now = datetime.utcnow()
+    db["movements_" + station_id].update_one(
+        {"mov_id": movement_id},
+        {'$set': {
+            "moderation.status": "pending_review",
+            "moderation.flaggedAt": now,
+            "moderation.reportedBy": reporter,
+        }}
+    )
+    if ADMIN_EMAILS:
+        try:
+            review_url = f"{host}/view/admin/moderation"
+            send_moderation_alert_email(
+                list(ADMIN_EMAILS), station_id, movement_id,
+                (movement.get("moderation") or {}).get("nsfwScore") or 0.0,
+                movement.get("video"), review_url, pwd
+            )
+        except Exception as e:
+            print(f"moderation report email failed: {e}", flush=True)
+    return jsonify({"message": "Reported for review.", "status": "pending_review"}), 200
 
 @app.route('/api/uploads/images/<filename>')
 def getImages(filename):
@@ -2743,9 +3019,14 @@ def getMovement():
         return jsonify({}), 404
     randomCollection = random.choice(movementCollections)
     print(randomCollection, flush=True)
-    movement = db[randomCollection].aggregate([{ "$sample": { "size": 1 } } ])
+    movement = db[randomCollection].aggregate([
+        {"$match": {"moderation.status": {"$nin": list(MODERATION_HIDDEN_STATUSES)}}},
+        {"$sample": {"size": 1}}
+    ])
     movemntList = list(movement)
     print(movemntList, flush=True)
+    if not movemntList:
+        return jsonify({}), 404
     movement = movemntList[0]
     movement.pop("_id")
 
@@ -3569,6 +3850,43 @@ def admin_assign_station_owner(station_id):
     stations.update_one({"station_id": station_id}, {'$set': {"ownerId": str(target_user["_id"])}})
     updated_station = stations.find_one({"station_id": station_id}, {'_id': False})
     return jsonify({"message": "Station owner updated.", "station": updated_station}), 200
+
+
+@app.route('/api/admin/moderation', methods=['GET'])
+def admin_list_moderation_queue():
+    require_admin_user()
+    pending = []
+    for col in db.list_collection_names():
+        if not col.startswith("movements_"):
+            continue
+        station_id = col[len("movements_"):]
+        for movement in db[col].find({"moderation.status": "pending_review"}, {'_id': False}):
+            movement["station_id"] = movement.get("station_id") or station_id
+            pending.append(movement)
+    pending.sort(key=lambda m: (m.get("moderation") or {}).get("flaggedAt") or datetime.min, reverse=True)
+    return jsonify(pending), 200
+
+
+@app.route('/api/admin/moderation/<station_id>/<movement_id>', methods=['POST'])
+def admin_review_movement(station_id: str, movement_id: str):
+    admin_user = require_admin_user()
+    body = request.get_json() or {}
+    decision = (body.get('decision') or '').strip().lower()
+    if decision not in ('approved', 'rejected'):
+        return jsonify({"message": "decision must be 'approved' or 'rejected'."}), 400
+    new_status = "clear" if decision == "approved" else "rejected"
+    result = db["movements_" + station_id].update_one(
+        {"mov_id": movement_id},
+        {'$set': {
+            "moderation.status": new_status,
+            "moderation.reviewedAt": datetime.utcnow(),
+            "moderation.reviewedBy": str(admin_user["_id"]),
+        }}
+    )
+    if result.matched_count == 0:
+        return jsonify({"message": "Movement not found."}), 404
+    updated = db["movements_" + station_id].find_one({"mov_id": movement_id}, {'_id': False})
+    return jsonify({"message": "Reviewed.", "movement": updated}), 200
 
 seed_nightly_statistics()
 
