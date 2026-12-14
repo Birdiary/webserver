@@ -23,7 +23,9 @@ services:
 
 
   mongodb:
-    image: mongo:latest
+    # Pinned: MongoDB cannot skip major versions (5.0 -> 6.0 -> 7.0 -> 8.0, each with a
+    # setFeatureCompatibilityVersion step). Never use :latest here.
+    image: mongo:5.0
     ports:
       - 27017
     volumes:
