@@ -296,7 +296,7 @@ def seed_nightly_statistics():
         print(f"[nightly] Failed to seed nightly statistics: {e}")
 
 app.config['SECRET_KEY'] = 'thisisasecret'
-app.config['JSON_SORT_KEYS'] = False
+app.json.sort_keys = False  # keep insertion order in JSON responses (Flask >= 2.3)
 app.config['UPLOADED_IMAGES_DEST'] = 'uploads/disk/images'
 app.config['UPLOADED_AUDIOS_DEST'] = 'uploads/disk/audios'
 app.config['UPLOADED_VIDEOS_DEST'] = 'uploads/disk/videos'
@@ -1687,8 +1687,19 @@ def calculateStatistics():
     # Re-schedule the next nightly run
     seed_nightly_statistics()
 
+def remux_h264_to_mp4(src_path, dst_path):
+    """Wrap a raw H.264 stream in an MP4 container without re-encoding.
+
+    Replaces `MP4Box -add` (gpac is no longer packaged in Debian). Like MP4Box,
+    ffmpeg falls back to 25 fps when the stream carries no timing info.
+    """
+    subprocess.check_output(
+        ["ffmpeg", "-y", "-loglevel", "error", "-i", src_path,
+         "-c:v", "copy", "-movflags", "+faststart", dst_path],
+        stderr=subprocess.STDOUT)
+
 @enqueueable
-#The function first checks if the file extension is ".h264" and converts the file to ".mp4" format using MP4Box if so. 
+#The function first checks if the file extension is ".h264" and converts the file to ".mp4" format (remux via ffmpeg) if so. 
 # It then reads the video using OpenCV, extracts frames from the video, and calls a classify function to classify the image and detect any birds present in it. 
 # It then processes the detected birds to create a list of dictionaries, where each dictionary contains the details of each bird. It then updates the database with the movement and counts the number of each bird seen for a given day. 
 # It also sends an email to the provided email addresses with the details of the detected birds.  
@@ -1697,11 +1708,16 @@ def videoAnalysis(filename, movement_id, station_id, movement, frames=None):
         if os.path.splitext(filename)[1] == ".avi":
            command = "ffmpeg -i {} -an -c:v libx264 -pix_fmt yuv420p {}.mp4".format("./uploads/disk/videos/" + filename, "./uploads/disk/videos/" + os.path.splitext(filename)[0])
         else:
-           command = "MP4Box -add {} {}.mp4".format("./uploads/disk/videos/" + filename, "./uploads/disk/videos/" + os.path.splitext(filename)[0])
+           command = None
 
+        src_path = "./uploads/disk/videos/" + filename
+        dst_path = "./uploads/disk/videos/" + os.path.splitext(filename)[0] + ".mp4"
         command2 = "rm ./uploads/disk/videos/" + filename
         try:
-            output = subprocess.check_output(command, stderr=subprocess.STDOUT, shell=True)
+            if command:
+                output = subprocess.check_output(command, stderr=subprocess.STDOUT, shell=True)
+            else:
+                remux_h264_to_mp4(src_path, dst_path)
             output2 = subprocess.check_output(command2, stderr=subprocess.STDOUT, shell=True)
             filename = os.path.splitext(filename)[0] +".mp4"
         except subprocess.CalledProcessError as e:
@@ -1868,7 +1884,7 @@ def create_video(files, output_video_path):
 
 
 @enqueueable
-#The function first checks if the file extension is ".h264" and converts the file to ".mp4" format using MP4Box if so. 
+#The function first checks if the file extension is ".h264" and converts the file to ".mp4" format (remux via ffmpeg) if so. 
 # It then reads the video using OpenCV, extracts frames from the video, and calls a classify function to classify the image and detect any birds present in it. 
 # It then processes the detected birds to create a list of dictionaries, where each dictionary contains the details of each bird. It then updates the database with the movement and counts the number of each bird seen for a given day. 
 # It also sends an email to the provided email addresses with the details of the detected birds.  
@@ -2189,9 +2205,10 @@ def video():
         data = request.files['video']
         #print (data, flush=True)
         filename = videos.save(data)
-        command = "MP4Box -add {} {}.mp4".format("./uploads/disk/videos/" + filename, "./uploads/disk/videos/" + os.path.splitext(filename)[0])
         try:
-            output = subprocess.check_output(command, stderr=subprocess.STDOUT, shell=True)
+            if os.path.splitext(filename)[1].lower() != ".mp4":
+                remux_h264_to_mp4("./uploads/disk/videos/" + filename,
+                                  "./uploads/disk/videos/" + os.path.splitext(filename)[0] + ".mp4")
         except subprocess.CalledProcessError as e:
              print('FAIL:\ncmd:{}\noutput:{}'.format(e.cmd, e.output))
         cap = cv2.VideoCapture('uploads/disk/videos/' + os.path.splitext(filename)[0] +".mp4")

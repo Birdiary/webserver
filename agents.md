@@ -45,7 +45,7 @@
   - `videoAnalysis()` / `videoAnalysisImage()` perform OpenCV frame sampling, species aggregation, email triggers, and video synthesis from uploaded images ([api/api.py#L679-L898](api/api.py#L679-L898)).
   - `saveEnvironment()`, `saveFeed()`, `saveValidation()` manage nested monthly documents and validation summaries ([api/api.py#L899-L1150](api/api.py#L899-L1150)).
 - Configuration + deps:
-  - Container recipes live in [api/Dockerfile](api/Dockerfile) and [api/Dockerfile.dev](api/Dockerfile.dev), layering TensorFlow, OpenCV, gpac, ffmpeg, and Flask.
+  - Container recipes live in [api/Dockerfile](api/Dockerfile) and [api/Dockerfile.dev](api/Dockerfile.dev), layering TensorFlow, OpenCV, ffmpeg, and Flask.
   - Python dependencies are enumerated in [api/requirements.txt](api/requirements.txt) (Flask 2.0.x, mongoengine, redis, rq, sentry-sdk, etc.).
   - Runtime secrets and API keys are injected from `server.env` (not checked into SCM).
   - Upload destinations are under `uploads/disk/{images,audios,videos}` with public downloaders `/api/uploads/...`.
@@ -87,7 +87,7 @@
 ## Observability & Operations
 - Sentry tracing is enabled in [api/api.py](api/api.py#L27-L69); tune `traces_sampler` thresholds to control ingestion costs.
 - Queue health: visit `http://localhost:9181` (dev) to check stuck jobs, worker status, and job payloads.
-- Media and statistics jobs rely on ffmpeg/MP4Box; validate those binaries inside the API image (`ffmpeg -version`) if classification stalls.
+- Media and statistics jobs rely on ffmpeg (raw H.264 is remuxed with `remux_h264_to_mp4`); validate those binaries inside the API image (`ffmpeg -version`) if classification stalls.
 - Certbot logs land in the container stdout; ensure ports 80/443 are reachable externally before first issuance.
 
 ## Next Steps When Extending

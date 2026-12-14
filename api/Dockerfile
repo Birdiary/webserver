@@ -1,30 +1,17 @@
-# base image
-FROM python:3.9.15
+# base image (Python 3.11: newest version tensorflow 2.15 supports)
+FROM python:3.11-bookworm
 
-# install netcat
+# ffmpeg for video conversion (replaces gpac/MP4Box, gone from Debian); libgl1/libglib2.0-0 for opencv-python
 RUN apt-get update && \
-		apt-get -y install netcat && \
-		apt-get -y install gpac && \
-		apt-get -y install ffmpeg && \
-        apt-get install -y python3-opencv && \
-		apt-get clean
-
-COPY ./requirements.txt /usr/src/app/requirements.txt
-
+    apt-get -y install --no-install-recommends ffmpeg libgl1 libglib2.0-0 && \
+    apt-get clean && rm -rf /var/lib/apt/lists/*
 
 # set working directory
 WORKDIR /usr/src/app
 
-# add and install requirements
-RUN pip install -r requirements.txt
-RUN pip install tensorflow==2.15.0.post1
-RUN pip install opencv-python==4.5.5.64
-RUN pip install pyOpenSSL==23.2.0
-
-# Installed after tensorflow is pinned above so pip's resolver sees the
-# already-installed tensorflow satisfies opennsfw2's "tensorflow>=2.0.0" and
-# doesn't try to pull a newer, incompatible version.
-RUN pip install opennsfw2==0.10.2
+# add and install requirements (all pins incl. tensorflow live in requirements.txt)
+COPY ./requirements.txt /usr/src/app/requirements.txt
+RUN pip install --no-cache-dir -r requirements.txt
 
 # Pre-download the NSFW moderation model weights so the worker never depends
 # on network access at runtime.

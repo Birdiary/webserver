@@ -100,7 +100,7 @@ services:
       - redis
 
   redis:
-    image: redis:6.2-alpine
+    image: redis:7.4-alpine
 
 volumes:
   db-data:
